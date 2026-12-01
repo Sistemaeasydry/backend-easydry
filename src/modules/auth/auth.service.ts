@@ -38,10 +38,10 @@ export class AuthService {
    * aparece en el celular solo si el módulo está marcado para la app Y el rol tiene su permiso (`modulosDeRol`).
    */
   private async infoApp(role: { namerol?: string | null; capacidades?: string[] | null } | null | undefined) {
-    // Entra a la app quien sincroniza (sync.usar) o, sin operar, solo consulta los resultados de auditoría (líder, lavador, pulidor) o timbra (RRHH).
+    // Entra a la app quien sincroniza (sync.usar) o, sin operar, solo consulta los resultados de auditoría (líder, lavador, pulidor), timbra (RRHH) o entrega dotaciones.
     const puedeUsarApp =
       role?.namerol === 'SUPER_ADMIN' ||
-      !!role?.capacidades?.some((c) => c === 'sync.usar' || c === 'informes.ver' || c === 'inspecciones.ver' || c === 'sistema.app.retos' || c === 'rrhh.timbrar');
+      !!role?.capacidades?.some((c) => c === 'sync.usar' || c === 'informes.ver' || c === 'inspecciones.ver' || c === 'sistema.app.retos' || c === 'rrhh.timbrar' || c === 'dotaciones.entregar');
     // Los retos del celular los da la casilla «Ver retos en la app móvil» (sistema.app.retos), no el módulo web de Productividad.
     const verRetosEnApp = !!role?.capacidades?.includes('sistema.app.retos');
     const pantallas = modulosDeRol(role);

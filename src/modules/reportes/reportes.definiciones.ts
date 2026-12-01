@@ -726,6 +726,7 @@ export const REPORTES: readonly ReporteDef[] = [
       { valor: 'PENDIENTE', etiqueta: 'Pendiente' },
       { valor: 'ENTREGADA', etiqueta: 'Entregada' },
       { valor: 'OMITIDA', etiqueta: 'Omitida' },
+      { valor: 'ANULADA', etiqueta: 'Anulada' },
     ],
     columnas: [
       ORD,
