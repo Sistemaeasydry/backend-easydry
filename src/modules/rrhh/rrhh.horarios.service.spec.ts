@@ -86,14 +86,13 @@ describe('HorariosService (base real)', () => {
     expect(p.semana[0].entrada).toBe('08:00');
     expect(p.proximoCambio).toMatchObject({ vigenteDesde: MANANA });
     expect(p.proximoCambio!.semana[0].entrada).toBe('10:00');
-    expect(e.personas.find((x) => x.id === ids.admin)).toBeUndefined(); // los administradores no tienen horario
+    expect(e.personas.find((x) => x.id === ids.admin)).toBeDefined(); // los administradores también timbran y tienen horario
     expect(e.personas.find((x) => x.id === ids.lavador2)!.porDefecto).toBe(true);
   });
 
-  it('se rechaza un horario inválido, a un administrador y a una persona fuera de alcance', async () => {
+  it('se rechaza un horario inválido y a una persona fuera de alcance', async () => {
     await expect(service.editar({ userId: ids.lavador2, dias: semana('15:00', '08:00'), motivo: motivo('mal') }, actores.admin)).rejects.toThrow(/posterior/);
     await expect(service.editar({ userId: ids.lavador2, dias: semana('08:00', '15:00').slice(0, 5), motivo: motivo('corto') } as never, actores.admin)).rejects.toThrow(/7 días/);
-    await expect(service.editar({ userId: ids.admin, dias: semana('08:00', '15:00'), motivo: motivo('admin') }, actores.admin)).rejects.toThrow(/no timbra/);
     await expect(service.editar({ userId: ids.lavadorLejano, dias: semana('08:00', '15:00'), motivo: motivo('lejos') }, actores.supervisor)).rejects.toBeInstanceOf(ForbiddenException);
     await expect(service.historial(ids.lavadorLejano, actores.supervisor)).rejects.toBeInstanceOf(ForbiddenException);
     expect(await env.prisma.horarioPersona.count({ where: { userId: ids.lavador2 } })).toBe(0);

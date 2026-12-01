@@ -6,7 +6,7 @@ import { HorariosService } from './horarios.service.js';
 import { resolverAlcance } from '../../common/permisos/alcance.js';
 import { FUNCION, tieneAlgunaFuncion, tieneFuncion } from '../../common/permisos/funciones.js';
 import type { ConsultarTimbradasDto, RegistrarTimbradaDto } from './dto/rrhh.dto.js';
-import { resolverMarca, resolverMarcaVoluntaria } from './rrhh.horarios.js';
+import { avisoEntradaTemprana, resolverMarca } from './rrhh.horarios.js';
 import {
   diaComoFecha,
   evaluarUbicacion,
@@ -29,8 +29,8 @@ const FILAS_MAXIMAS = 5000;
 const dia = (d: Date) => d.toISOString().slice(0, 10);
 
 /**
- * Timbradas del personal. La hora y el día los pone el servidor (Ecuador). Si la marca es Entrada o Salida lo decide el horario de la
- * persona (la hora a la que cae más cerca, dentro de la ventana); fuera de las ventanas o en un día libre no se deja timbrar. Una de cada una por día. La foto es siempre de cámara. El personal de bodega debe estar dentro del radio de su bodega;
+ * Timbradas del personal. La hora y el día los pone el servidor (Ecuador). La primera marca del día es la Entrada y la segunda la Salida,
+ * a cualquier hora; el horario solo sirve para evaluarlas. Una de cada una por día. La foto es siempre de cámara. El personal de bodega debe estar dentro del radio de su bodega;
  * lavadores, auxiliares, líderes y backup, dentro del de su agencia; los demás roles, dentro del de cualquier agencia con ubicación.
  * Una marca no se edita ni se borra.
  */
@@ -48,7 +48,7 @@ export class TimbradasService {
     private readonly horarios: HorariosService,
   ) {}
 
-  /** La obligación de timbrar es una casilla del rol («Timbrada obligatoria»). Sin ella timbrar es voluntario: no hay ventana, evaluación ni avisos. */
+  /** La obligación de timbrar es una casilla del rol («Timbrada obligatoria»). Sin ella timbrar es voluntario: no hay evaluación ni avisos. */
   private esObligatoria(user: any): boolean {
     const caps = user?.roleDetails?.capacidades ?? user?.role?.capacidades;
     return Array.isArray(caps) && caps.includes('rrhh.timbrada.obligatoria');
@@ -122,7 +122,7 @@ export class TimbradasService {
     ]);
     // Qué marca correspondería ahora: null si hoy es día libre o si esa marca ya se registró.
     const yaMarcado = { entrada: marcas.some((m) => m.tipo === 'ENTRADA'), salida: marcas.some((m) => m.tipo === 'SALIDA') };
-    const siguiente = obligatoria ? resolverMarca(hoy.horario, f.hora * 60 + f.minuto, yaMarcado) : resolverMarcaVoluntaria(yaMarcado);
+    const siguiente = resolverMarca(yaMarcado);
     // Sin una agencia o bodega con ubicación contra la cual validar tampoco se puede timbrar.
     const sinRef = sinReferencia(sitios, modo);
     return {
@@ -153,18 +153,14 @@ export class TimbradasService {
     const f = fechaEnEcuador(ahora);
     const fechaDia = diaComoFecha(f.dia);
 
-    // Entrada o Salida lo decide la hora: antes del mediodía es Entrada y desde el mediodía, Salida. El horario solo dice si fue a tiempo.
     const [contexto, previas] = await Promise.all([
       this.horarios.contextoDe(userId, f.dia),
       this.prisma.timbrada.findMany({ where: { userId, fechaDia }, select: { tipo: true } }),
     ]);
     const ya = { entrada: previas.some((m) => m.tipo === 'ENTRADA'), salida: previas.some((m) => m.tipo === 'SALIDA') };
     const obligatoria = this.esObligatoria(user);
-    const resolucion = obligatoria ? resolverMarca(contexto.dia, f.hora * 60 + f.minuto, ya) : resolverMarcaVoluntaria(ya);
-    if (!resolucion.ok) {
-      const Excepcion = resolucion.motivo === 'YA_REGISTRADA' ? ConflictException : BadRequestException;
-      throw new Excepcion({ message: resolucion.mensaje, codigo: resolucion.motivo });
-    }
+    const resolucion = resolverMarca(ya);
+    if (!resolucion.ok) throw new ConflictException({ message: resolucion.mensaje, codigo: resolucion.motivo });
     const tipo = resolucion.tipo;
 
     // La foto debe ser una imagen subida por esta misma persona y no haberse usado en otra marca.
@@ -210,9 +206,6 @@ export class TimbradasService {
       throw e;
     }
 
-    // Una salida sin entrada se acepta, pero el día queda incompleto: se avisa a la persona y a los administradores.
-    if (obligatoria && tipo === 'SALIDA' && !ya.entrada) void this.horarios.avisarSalidaSinEntrada(userId, f.dia);
-
     return {
       id: creada.id,
       tipo: creada.tipo,
@@ -222,6 +215,8 @@ export class TimbradasService {
       radioM: creada.radioM,
       sitio: { tipo: evaluacion.sitio.tipo, nombre: evaluacion.sitio.nombre },
       mensaje: `${tipo === 'ENTRADA' ? 'Entrada' : 'Salida'} registrada a ${Math.round(evaluacion.distanciaM)} m de ${evaluacion.sitio.nombre}.`,
+      // Solo informa: la entrada antes de hora se acepta.
+      alerta: tipo === 'ENTRADA' ? avisoEntradaTemprana(contexto.dia, f.hora * 60 + f.minuto, contexto.ajuste.toleranciaMin) : null,
     };
   }
 

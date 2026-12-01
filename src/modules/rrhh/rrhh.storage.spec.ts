@@ -43,10 +43,12 @@ describe('archivos de RRHH: subida y acceso (base real)', () => {
   });
 
   describe('subir', () => {
-    it('la foto de timbrada la sube quien puede timbrar; un administrador no', () => {
+    it('la foto de timbrada la sube quien puede timbrar, también un administrador; un rol sin la casilla no', () => {
       expect(() => exigirPermisoSubida(actores.lavador, { type: 'FOTO_TIMBRADA' })).not.toThrow();
       expect(() => exigirPermisoSubida(actores.supervisor, { type: 'FOTO_TIMBRADA' })).not.toThrow();
-      expect(() => exigirPermisoSubida(actores.admin, { type: 'FOTO_TIMBRADA' })).toThrow(ForbiddenException);
+      expect(() => exigirPermisoSubida(actores.admin, { type: 'FOTO_TIMBRADA' })).not.toThrow();
+      const sinCasilla = { id: 'x', role: { namerol: 'ROL_PROPIO', capacidades: ['rrhh.tareas.propias'] } };
+      expect(() => exigirPermisoSubida(sinCasilla, { type: 'FOTO_TIMBRADA' })).toThrow(ForbiddenException);
     });
 
     it('los adjuntos de tarea los sube quien recibe o quien asigna tareas', () => {

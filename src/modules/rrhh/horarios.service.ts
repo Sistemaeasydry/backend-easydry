@@ -363,20 +363,9 @@ export class HorariosService {
     }
   }
 
-  /** Al registrar una salida sin haber marcado la entrada. */
-  async avisarSalidaSinEntrada(userId: string, diaStr: string): Promise<void> {
-    const persona = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, name: true, lastname: true } });
-    if (!persona) return;
-    await this.avisar(
-      persona, diaStr, 'SALIDA_SIN_ENTRADA', 'Salida sin entrada registrada',
-      `Marcaste tu salida del ${diaStr} sin haber marcado tu entrada. El día queda incompleto y un administrador debe revisarlo.`,
-      `{nombre} marcó su salida del ${diaStr} sin haber marcado su entrada. El día queda incompleto.`,
-    );
-  }
-
   /**
-   * Revisión periódica del día en curso: avisa de quien ya no puede marcar su entrada (terminó la ventana y no hay marcas) y de quien marcó
-   * su entrada pero ya no puede marcar su salida. Una sola vez por persona, día y situación. `soloIds` acota la revisión (para las pruebas).
+   * Revisión periódica del día en curso: avisa de quien al mediodía no tiene ninguna marca y de quien marcó su entrada y, pasado el margen
+   * posterior a su salida, no ha marcado la salida. Una sola vez por persona, día y situación. `soloIds` acota la revisión (para las pruebas).
    */
   async revisarIncidencias(ahora = new Date(), soloIds?: string[]): Promise<number> {
     const h = this.hoy(ahora);
@@ -409,7 +398,7 @@ export class HorariosService {
       const tipos = porPersona.get(p.id) ?? new Set<string>();
       if (tipos.size === 0 && h.minuto >= MEDIODIA_MIN) {
         if (await this.avisar(p, h.dia, 'SIN_MARCA', 'Día sin marcas',
-          `No registraste ninguna marca hoy (${h.dia}) y ya pasó el mediodía, así que ya no se puede registrar la entrada.`,
+          `No registraste ninguna marca hoy (${h.dia}) y ya pasó el mediodía. Todavía puedes timbrar tu entrada.`,
           `{nombre} no registró ninguna marca hoy (${h.dia}) y ya pasó el mediodía.`)) avisadas++;
       } else if (tipos.has('ENTRADA') && !tipos.has('SALIDA') && h.minuto > aMinutos(d.salida) + ajuste.ventanaMin) {
         if (await this.avisar(p, h.dia, 'ENTRADA_SIN_SALIDA', 'Entrada sin salida',

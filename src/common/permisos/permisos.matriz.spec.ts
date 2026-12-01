@@ -71,11 +71,11 @@ describe('matriz acordada de permisos por rol', () => {
     expect(permisos.sort()).toEqual(['informes.ver', 'inspecciones.ver', 'rrhh.tareas.propias', 'rrhh.timbrada.obligatoria', 'rrhh.timbrar']);
   });
 
-  it('RRHH: todos reciben tareas y todos timbran menos ADMIN y SUPER_ADMIN; asignan solo los acordados; las ubicaciones, solo los administradores', () => {
+  it('RRHH: todos reciben tareas y todos timbran; asignan solo los acordados; las ubicaciones, solo los administradores', () => {
     const todos = ROLES_BASE.map((r) => r.namerol);
-    // Timbran todos menos ADMIN y SUPER_ADMIN. La timbrada solo es obligatoria para quien tiene `rrhh.timbrada.obligatoria`: tampoco el APROBADOR.
-    expect(rolesCon('rrhh.timbrar').sort()).toEqual(todos.filter((n) => !['ADMIN', 'SUPER_ADMIN'].includes(n)).sort());
-    expect(rolesCon('rrhh.timbrada.obligatoria').sort()).toEqual(todos.filter((n) => !['ADMIN', 'SUPER_ADMIN', 'APROBADOR'].includes(n)).sort());
+    // Timbran todos. La timbrada solo es obligatoria para quien tiene `rrhh.timbrada.obligatoria`: ADMIN, SUPER_ADMIN y APROBADOR no.
+    expect(rolesCon('rrhh.timbrar').sort()).toEqual([...todos].sort());
+    expect(ROLES_BASE.filter((r) => r.capacidades.includes('rrhh.timbrada.obligatoria')).map((r) => r.namerol).sort()).toEqual(todos.filter((n) => !['ADMIN', 'SUPER_ADMIN', 'APROBADOR'].includes(n)).sort());
     expect(rolesCon('rrhh.tareas.propias').sort()).toEqual([...todos].sort());
     const asignan = ['SUPER_ADMIN', 'ADMIN', 'SUPERVISOR', 'COORD_COMERCIAL', 'COORD_SERVICIOS_ESPECIALES', 'COORD_MANTENIMIENTO', 'COORD_BODEGA', 'TALENTO_HUMANO', 'AUXILIAR'].sort();
     expect(rolesCon('rrhh.tareas.asignar').sort()).toEqual(asignan);

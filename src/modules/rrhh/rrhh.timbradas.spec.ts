@@ -70,7 +70,7 @@ describe('TimbradasService (base real)', () => {
     for (const clave of Object.keys(ids)) actores[clave] = await env.actor(ids[clave]);
     // Las casillas de timbrada las trae el rol: la base local aún no las tiene, así que se fijan aquí. El APROBADOR timbra sin obligación.
     for (const clave of Object.keys(actores)) {
-      if (clave === 'admin' || clave === 'superAdmin') continue; // los administradores no timbran: conservan las capacidades de su rol
+      if (clave === 'admin' || clave === 'superAdmin') continue; // conservan las capacidades de su rol en la base (timbrada voluntaria)
       const voluntaria = clave === 'aprobador';
       actores[clave].roleDetails = { ...actores[clave].roleDetails, capacidades: voluntaria ? ['rrhh.timbrar'] : ['rrhh.timbrar', 'rrhh.timbrada.obligatoria'] };
     }
@@ -99,16 +99,11 @@ describe('TimbradasService (base real)', () => {
     expect(fila.marcadaEn.toISOString()).toBe(OCHO_Y_MEDIA.toISOString());
   });
 
-  it('repetir la entrada del mismo día se rechaza', async () => {
-    a(OCHO_Y_MEDIA);
-    await expect(marcar('lavador')).rejects.toThrow('Ya registraste tu entrada de hoy.');
-  });
-
-  it('la marca de la tarde, dentro de la ventana de la salida, es Salida, y una sola por día', async () => {
+  it('la segunda marca del día es la Salida y no hay una tercera', async () => {
     a(TRES_Y_MEDIA);
     const r = await marcar('lavador');
     expect(r.tipo).toBe('SALIDA');
-    await expect(marcar('lavador')).rejects.toThrow('Ya registraste tu salida de hoy.');
+    await expect(marcar('lavador')).rejects.toThrow('Ya registraste tu entrada y tu salida de hoy.');
     const dia = await env.prisma.timbrada.findMany({ where: { userId: ids.lavador }, orderBy: { marcadaEn: 'asc' } });
     expect(dia.map((t) => t.tipo)).toEqual(['ENTRADA', 'SALIDA']);
   });
@@ -236,7 +231,7 @@ describe('TimbradasService (base real)', () => {
     const conUbicacion = await service.estado(actores.lavador);
     // el lavador ya marcó su entrada y su salida: hoy no le queda otra marca
     expect(conUbicacion).toMatchObject({ dia: '2031-03-10', tipoActual: null, puedeTimbrar: false, exigeUbicacion: true, precisionMaxM: 120, toleranciaMin: 10, ventanaMin: 120, horario: { trabaja: true, entrada: '08:00', salida: '17:00' } });
-    expect(conUbicacion.ventanas).toEqual({ entrada: { desde: '00:00', hasta: '11:59' }, salida: { desde: '12:00', hasta: '23:59' } });
+    expect(conUbicacion.ventanas).toEqual({ entrada: { desde: '00:00', hasta: '23:59' }, salida: { desde: '00:00', hasta: '23:59' } });
     expect(await service.estado(actores.lavador2)).toMatchObject({ tipoActual: 'SALIDA', puedeTimbrar: true });
     expect(conUbicacion.marcasHoy.map((m) => m.tipo)).toEqual(['ENTRADA', 'SALIDA']);
     expect(conUbicacion.sitios).toEqual([{ tipo: 'AGENCIA', nombre: agencia.nombre, radioM: 100, tieneUbicacion: true }]);
@@ -283,43 +278,43 @@ describe('TimbradasService (base real)', () => {
     expect(new Set(soloUno.filas.map((f) => f.userId))).toEqual(new Set([ids.lavador]));
   });
 
-  it('se timbra a cualquier hora: antes del mediodía es entrada y desde el mediodía, salida', async () => {
+  it('se timbra a cualquier hora: la primera es la entrada y la segunda la salida, aunque las dos sean antes del mediodía', async () => {
     try {
-      a(new Date('2031-03-10T16:30:00Z')); // 11:30, lejos de las 08:00 de su horario
-      expect(await marcar('lider')).toMatchObject({ tipo: 'ENTRADA' });
+      a(new Date('2031-03-10T11:30:00Z')); // 06:30, antes de las 08:00 de su horario
+      expect(await marcar('lider')).toMatchObject({ tipo: 'ENTRADA', alerta: 'Timbraste antes de tu hora de entrada (08:00): 90 min antes.' });
+      a(new Date('2031-03-10T16:30:00Z')); // 11:30
+      expect(await marcar('lider')).toMatchObject({ tipo: 'SALIDA', alerta: null });
       await expect(marcar('lider')).rejects.toMatchObject({ response: { codigo: 'YA_REGISTRADA' } });
-      a(new Date('2031-03-11T00:30:00Z')); // 19:30
-      expect(await marcar('lider')).toMatchObject({ tipo: 'SALIDA' });
       const r = await service.mias({ desde: '2031-03-10', hasta: '2031-03-10' }, actores.lider);
-      expect(r.evaluacion).toEqual([expect.objectContaining({ puntualidadEntrada: 'ATRASADO', puntualidadSalida: 'ATRASADO' })]);
+      // El tiempo se cuenta desde la hora real de cada marca.
+      expect(r.evaluacion).toEqual([expect.objectContaining({ puntualidadEntrada: 'MUY_ANTES', puntualidadSalida: 'MUY_ANTES', horasReales: 5 })]);
     } finally {
       await env.prisma.timbrada.deleteMany({ where: { userId: ids.lider } });
     }
   });
 
-  it('un día desactivado en el horario no se puede timbrar', async () => {
+  it('una primera marca por la tarde es la entrada, sin alerta de hora temprana', async () => {
+    try {
+      a(TRES_Y_MEDIA);
+      expect(await marcar('lider')).toMatchObject({ tipo: 'ENTRADA', alerta: null });
+    } finally {
+      await env.prisma.timbrada.deleteMany({ where: { userId: ids.lider } });
+    }
+  });
+
+  it('en un día libre también se puede timbrar', async () => {
     const dias = Array.from({ length: 7 }, (_, i) => ({ trabaja: i !== 0, entrada: '08:00', salida: '15:00' })); // lunes libre
     const version = await env.prisma.horarioPersona.create({ data: { userId: ids.lider, vigenteDesde: new Date('2031-03-01T00:00:00Z'), dias, motivo: 'prueba', actorId: ids.admin } });
     try {
       a(OCHO_Y_MEDIA);
-      await expect(marcar('lider')).rejects.toMatchObject({ response: { codigo: 'DIA_LIBRE' } });
-      expect(await service.estado(actores.lider)).toMatchObject({ puedeTimbrar: false, horario: { trabaja: false } });
+      expect(await service.estado(actores.lider)).toMatchObject({ puedeTimbrar: true, tipoActual: 'ENTRADA', horario: { trabaja: false } });
+      expect(await marcar('lider')).toMatchObject({ tipo: 'ENTRADA', alerta: null });
     } finally {
+      await env.prisma.timbrada.deleteMany({ where: { userId: ids.lider } });
       await env.prisma.horarioPersona.delete({ where: { id: version.id } });
     }
   });
 
-  it('una salida sin entrada se acepta, el día queda incompleto y avisa a la persona y a los administradores', async () => {
-    a(TRES_Y_MEDIA);
-    const r = await marcar('lider');
-    expect(r.tipo).toBe('SALIDA');
-    const de = (userId: string) => ({ tipo: 'HORARIO_INCIDENCIA' as const, entidadId: ids.lider, userId, data: { path: ['clave'], equals: '2031-03-10:SALIDA_SIN_ENTRADA' } });
-    const aviso = await env.esperar(() => env.prisma.notification.findFirst({ where: de(ids.lider) }));
-    expect(aviso.titulo).toBe('Salida sin entrada registrada');
-    await env.esperar(() => env.prisma.notification.findFirst({ where: de(ids.admin) }));
-    const mias = await service.mias({ desde: '2031-03-10', hasta: '2031-03-10' }, actores.lider);
-    expect(mias.evaluacion).toEqual([expect.objectContaining({ dia: '2031-03-10', estado: 'INCOMPLETO', entradaReal: null, salidaReal: '15:30', horasReales: null })]);
-  });
 
   it('la evaluación del día compara las marcas con el horario: atraso, salida anticipada y las dos cifras de horas', async () => {
     a(TRES_Y_MEDIA);
