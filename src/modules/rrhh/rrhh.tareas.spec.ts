@@ -326,26 +326,26 @@ describe('TareasService (base real)', () => {
   describe('tareas que nacen de un informe', () => {
     it('se crean desde la novedad, una sola vez, con su origen', async () => {
       const planId = `00000000-0000-4000-8000-${String(Date.now()).slice(-12).padStart(12, '0')}`;
-      const datos = { informeId: '11111111-1111-4111-8111-111111111111', planId, titulo: 'Piso mojado', descripcion: 'Cerca de la bahía 2', asignadoAId: ids.lavador };
+      const datos = { informeId: '11111111-1111-4111-8111-111111111111', planId, titulo: 'Piso mojado', descripcion: 'Cerca de la bahía 2', asignadoAId: ids.lavador, agencia: 'Norte' };
       const primera = await service.crearDesdePlan(datos, actores.lider);
       const repetida = await service.crearDesdePlan(datos, actores.lider);
       expect(repetida.id).toBe(primera.id);
       const t = await service.detalle(primera.id, actores.lider);
-      expect(t).toMatchObject({ titulo: 'Piso mojado', descripcion: 'Cerca de la bahía 2', estado: 'PENDIENTE', asignadoPor: { id: ids.lider } });
+      expect(t).toMatchObject({ titulo: 'Piso mojado', descripcion: 'Tarea generada de la agencia Norte.\nCerca de la bahía 2', estado: 'PENDIENTE', asignadoPor: { id: ids.lider } });
       expect(t.origen?.informeId).toBe(datos.informeId);
       expect(t.historial[0].detalle).toBe('Desde un informe de inspección');
     });
 
     it('sin descripción se usa el título, y el responsable debe estar en el alcance de quien guarda el informe', async () => {
-      const t = await service.crearDesdePlan({ informeId: '11111111-1111-4111-8111-111111111111', planId: '22222222-2222-4222-8222-222222222222', titulo: 'Solo título', descripcion: '', asignadoAId: ids.lavador }, actores.lider);
-      expect((await service.detalle(t.id, actores.lider)).descripcion).toBe('Solo título');
+      const t = await service.crearDesdePlan({ informeId: '11111111-1111-4111-8111-111111111111', planId: '22222222-2222-4222-8222-222222222222', titulo: 'Solo título', descripcion: '', asignadoAId: ids.lavador, agencia: 'Norte' }, actores.lider);
+      expect((await service.detalle(t.id, actores.lider)).descripcion).toBe('Tarea generada de la agencia Norte.\nSolo título');
       await expect(
-        service.crearDesdePlan({ informeId: '11111111-1111-4111-8111-111111111111', planId: '33333333-3333-4333-8333-333333333333', titulo: 'x', descripcion: 'y', asignadoAId: ids.lavadorLejano }, actores.lider),
+        service.crearDesdePlan({ informeId: '11111111-1111-4111-8111-111111111111', planId: '33333333-3333-4333-8333-333333333333', titulo: 'x', descripcion: 'y', asignadoAId: ids.lavadorLejano, agencia: 'Norte' }, actores.lider),
       ).rejects.toThrow('fuera de tu alcance');
     });
 
     it('avisa al responsable de cada tarea con el número del informe', async () => {
-      const t = await service.crearDesdePlan({ informeId: '11111111-1111-4111-8111-111111111111', planId: '44444444-4444-4444-8444-444444444444', titulo: 'Aviso', descripcion: 'd', asignadoAId: ids.lavador2 }, actores.lider);
+      const t = await service.crearDesdePlan({ informeId: '11111111-1111-4111-8111-111111111111', planId: '44444444-4444-4444-8444-444444444444', titulo: 'Aviso', descripcion: 'd', asignadoAId: ids.lavador2, agencia: 'Norte' }, actores.lider);
       await service.avisarTareasDeInforme([t.id], { id: '11111111-1111-4111-8111-111111111111', numero: 'INF-2031-0001' }, actores.lider);
       const aviso = await env.esperar(async () => (await avisos('TAREA_ASIGNADA', t.id))[0]);
       expect(aviso.mensaje).toContain('INF-2031-0001');

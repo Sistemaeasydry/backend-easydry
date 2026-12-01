@@ -18,7 +18,11 @@ describe('tareas de RRHH desde un informe de inspección (base real)', () => {
   const ids: Record<string, string> = {};
   const actores: Record<string, any> = {};
   let agencia: { id: string };
-  const storage = { inspectEvidence: vi.fn() };
+  const storage = {
+    keyFromUrl: (url: string) => url,
+    agenciaSegmentoEnAlcance: vi.fn().mockResolvedValue(true),
+    inspectEvidence: vi.fn(async (key: string) => ({ key, kind: 'IMAGEN', mimeType: 'image/jpeg', sizeBytes: 10 })),
+  };
 
   const contenido = (planes: Array<Record<string, unknown>>) => ({
     agenciaId: agencia.id, destinatarioNombre: 'Jefe de taller', asunto: 'Visita', antecedentes: 'n/a', desarrollo: 'Todo en orden',
@@ -82,7 +86,9 @@ describe('tareas de RRHH desde un informe de inspección (base real)', () => {
     expect(creadas.every((t) => t.asignadoPorId === ids.supervisor)).toBe(true);
     expect(creadas.map((t) => t.asignadoAId).sort()).toEqual([ids.lavador, ids.lavador2].sort());
     // sin descripción se usa el título
-    expect(creadas.find((t) => t.titulo === 'Sin descripción')?.descripcion).toBe('Sin descripción');
+    const nombre = (await env.prisma.agencia.findUniqueOrThrow({ where: { id: agencia.id } })).nombre;
+    expect(creadas.find((t) => t.titulo === 'Sin descripción')?.descripcion).toBe(`Tarea generada de la agencia ${nombre}.
+Sin descripción`);
     expect(creadas.every((t) => t.planId && !t.novedadId)).toBe(true);
 
     // origen visible desde la tarea
@@ -92,6 +98,20 @@ describe('tareas de RRHH desde un informe de inspección (base real)', () => {
     // aviso al responsable, con el número del informe
     const aviso = await env.esperar(() => env.prisma.notification.findFirst({ where: { tipo: 'TAREA_ASIGNADA', entidadId: creadas[0].id } }));
     expect(aviso.mensaje).toContain(x.numero);
+  });
+
+  it('las fotos del plan llegan adjuntas a la tarea', async () => {
+    const foto = 'agencias/inf-a/auditorias/informes/borrador/piso.jpg';
+    const x = await informeListo([{ problema: 'Con foto', accionRequerida: 'x', responsableId: ids.lavador, evidenciaCumplimiento: [foto] }]);
+    await informes.guardar(x.id, actores.supervisor);
+    const t = await env.prisma.tareaRrhh.findFirstOrThrow({ where: { informeId: x.id }, include: { adjuntos: true } });
+    expect(t.adjuntos).toMatchObject([{ key: foto, etapa: 'ASIGNACION', tipo: 'IMAGEN', nombre: 'Foto 1.jpg' }]);
+  });
+
+  it('una foto que no es evidencia de un informe impide guardar', async () => {
+    const x = await informeListo([{ problema: 'Ajena', accionRequerida: 'x', responsableId: ids.lavador, evidenciaCumplimiento: ['rrhh/timbradas/otro/foto.jpg'] }]);
+    await expect(informes.guardar(x.id, actores.supervisor)).rejects.toThrow('no es una evidencia');
+    expect(await env.prisma.tareaRrhh.count({ where: { informeId: x.id } })).toBe(0);
   });
 
   it('un responsable fuera del alcance de quien guarda impide guardar el informe: no queda guardado ni se crea nada', async () => {

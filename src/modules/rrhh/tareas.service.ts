@@ -28,6 +28,10 @@ export interface DatosTareaDeInforme {
   titulo: string;
   descripcion: string;
   asignadoAId: string;
+  /** Agencia inspeccionada: se nombra en la descripción de la tarea. */
+  agencia: string;
+  /** Fotos del plan, ya revisadas con `prepararFotosDeInforme`. */
+  adjuntos?: Prisma.TareaAdjuntoCreateWithoutTareaInput[];
 }
 
 /**
@@ -106,6 +110,26 @@ export class TareasService {
       resultado.push({ etapa, key: ins.key, nombre: a.nombre, mime: ins.mimeType, tamanioBytes: ins.sizeBytes, tipo: ins.kind, subidoPorId: userId });
     }
     return resultado;
+  }
+
+  /**
+   * Las fotos de un plan de acción como adjuntos de su tarea (el mismo archivo, sin copiarlo). Solo valen fotos de informes de una
+   * agencia que quien guarda alcanza: la dirección llega del cliente y no puede servir para abrir otros archivos. Va antes de la
+   * transacción porque consulta el almacenamiento.
+   */
+  async prepararFotosDeInforme(fotos: string[], user: any): Promise<Prisma.TareaAdjuntoCreateWithoutTareaInput[]> {
+    const claves = [...new Set(fotos.map((f) => this.storage.keyFromUrl(f)))];
+    return Promise.all(
+      claves.map(async (clave, i) => {
+        const agencia = /^agencias\/([^/]+)\/auditorias\/informes\//i.exec(clave ?? '')?.[1];
+        if (!clave || !agencia || clave.includes('..') || !(await this.storage.agenciaSegmentoEnAlcance(user, agencia))) {
+          throw new BadRequestException('Una foto de un plan de acción no es una evidencia de informes a tu alcance.');
+        }
+        const ins = await this.storage.inspectEvidence(clave, { prefix: 'agencias/', sinLimiteDuracion: true });
+        const extension = ins.key.split('.').pop()!.toLowerCase();
+        return { etapa: 'ASIGNACION', key: ins.key, nombre: `Foto ${i + 1}.${extension}`, mime: ins.mimeType, tamanioBytes: ins.sizeBytes, tipo: ins.kind, subidoPorId: String(user.id) };
+      }),
+    );
   }
 
   // ───────────────────────── Presentación ─────────────────────────
@@ -283,13 +307,15 @@ export class TareasService {
     const tarea = await db.tareaRrhh.create({
       data: {
         titulo: (datos.titulo || datos.descripcion).trim().slice(0, 150) || 'Tarea de informe',
-        descripcion: (datos.descripcion || datos.titulo).trim().slice(0, 2000),
+        descripcion: `Tarea generada de la agencia ${datos.agencia}.
+${(datos.descripcion || datos.titulo).trim()}`.slice(0, 2000),
         asignadoAId: persona.id,
         asignadoPorId: String(user.id),
         agenciaId: persona.agenciaId ?? null,
         regionId: persona.regionId ?? persona.agencia?.regionId ?? persona.bodega?.regionId ?? null,
         informeId: datos.informeId,
         planId: datos.planId,
+        adjuntos: { create: datos.adjuntos ?? [] },
         historial: { create: { accion: 'ASIGNADA', actorId: String(user.id), detalle: 'Desde un informe de inspección' } },
       },
     });

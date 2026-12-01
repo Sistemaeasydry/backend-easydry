@@ -200,13 +200,16 @@ export class StorageController {
         throw new ForbiddenException('No tienes permiso para ver la evidencia de envíos.');
       }
     } else if (CLAVE_AUDITORIA.test(key)) {
-      // Evidencias de informes de inspección y de auditorías 5S: quien las ve, dentro del alcance de la agencia dueña.
-      if (!tieneAlgunPermiso(user, ['informes.ver', 'inspecciones.ver'])) {
-        throw new ForbiddenException('No tienes permiso para ver la evidencia de auditorías.');
-      }
-      const agencia = CLAVE_AGENCIA.exec(key);
-      if (agencia && !(await this.storageService.agenciaSegmentoEnAlcance(user, agencia[1]))) {
-        throw new ForbiddenException('Esta evidencia pertenece a una agencia fuera de tu alcance.');
+      // Evidencias de informes de inspección y de auditorías 5S: quien las ve, dentro del alcance de la agencia dueña. Además,
+      // quien ve una tarea nacida de un informe abre las fotos que van adjuntas a ella.
+      if (!(await this.storageService.esAdjuntoDeTareaVisible(user, key))) {
+        if (!tieneAlgunPermiso(user, ['informes.ver', 'inspecciones.ver'])) {
+          throw new ForbiddenException('No tienes permiso para ver la evidencia de auditorías.');
+        }
+        const agencia = CLAVE_AGENCIA.exec(key);
+        if (agencia && !(await this.storageService.agenciaSegmentoEnAlcance(user, agencia[1]))) {
+          throw new ForbiddenException('Esta evidencia pertenece a una agencia fuera de tu alcance.');
+        }
       }
     } else if (CLAVE_RRHH.test(key)) {
       if (!(await this.storageService.puedeVerClaveRrhh(user, key))) {

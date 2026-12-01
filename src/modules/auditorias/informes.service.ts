@@ -769,10 +769,15 @@ export class InformesInspeccionService {
     for (const responsableId of new Set(conResponsable.map((p: any) => p.responsableId as string))) {
       await this.tareas?.validarResponsable(user, responsableId);
     }
+    const fotosDePlan = new Map<string, Awaited<ReturnType<TareasService['prepararFotosDeInforme']>>>();
+    for (const p of conResponsable) {
+      const fotos = await this.tareas?.prepararFotosDeInforme(p.evidenciaCumplimiento ?? [], user);
+      fotosDePlan.set(p.id, fotos ?? []);
+    }
     const creadas: string[] = [];
     await this.cambiarEstado(informe, 'GUARDADO', user, 'GUARDADO', 'Informe firmado y guardado de forma definitiva.', { guardadoEn: new Date() }, async (tx) => {
       for (const p of conResponsable) {
-        const t = await this.tareas?.crearDesdePlan({ informeId: informe.id, planId: p.id, titulo: p.problema, descripcion: p.accionRequerida, asignadoAId: p.responsableId as string }, user, tx);
+        const t = await this.tareas?.crearDesdePlan({ informeId: informe.id, planId: p.id, titulo: p.problema, descripcion: p.accionRequerida, asignadoAId: p.responsableId as string, agencia: informe.agencia.nombre, adjuntos: fotosDePlan.get(p.id) }, user, tx);
         if (t?.id) creadas.push(t.id);
       }
     });

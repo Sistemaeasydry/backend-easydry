@@ -1204,6 +1204,18 @@ export class StorageService implements OnModuleInit {
     return tarea.asignadoAId.toLowerCase() === yo || tarea.asignadoPorId.toLowerCase() === yo || tieneFuncion(user, FUNCION.ADMINISTRADOR);
   }
 
+  /** ¿El archivo va adjunto a una tarea que el usuario puede ver? Abre al responsable las fotos del informe del que nació su tarea. */
+  public async esAdjuntoDeTareaVisible(user: any, key: string): Promise<boolean> {
+    const yo = String(user?.id ?? '').toLowerCase();
+    if (!yo || !this.prisma) return false;
+    const adjuntos = await this.prisma.tareaAdjunto.findMany({
+      where: { key: String(key || '').replace(/^(?:thumbs|view)\//i, '') },
+      select: { tarea: { select: { asignadoAId: true, asignadoPorId: true } } },
+    });
+    const admin = tieneFuncion(user, FUNCION.ADMINISTRADOR);
+    return adjuntos.some(({ tarea }) => admin || tarea.asignadoAId.toLowerCase() === yo || tarea.asignadoPorId.toLowerCase() === yo);
+  }
+
   private safeSegment(value: string | undefined, fallback: string): string {
     const normalized = String(value || fallback)
       .trim()
