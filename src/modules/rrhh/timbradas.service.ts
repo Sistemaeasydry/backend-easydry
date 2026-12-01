@@ -13,7 +13,7 @@ import {
   fechaEnEcuador,
   precisionMaxPorOrigen,
   radioPorOrigen,
-  whereUsuariosEnAlcance,
+  whereEquipoRrhh,
   sinReferencia,
   type ModoTimbrada,
   type OrigenTimbrada,
@@ -273,7 +273,7 @@ export class TimbradasService {
     const { desde, hasta } = this.rango(dto);
     const alcance = resolverAlcance(user);
     const personas = await this.prisma.user.findMany({
-      where: { ...(whereUsuariosEnAlcance(alcance) as object), ...(dto.userId ? { id: dto.userId } : {}) },
+      where: { AND: [whereEquipoRrhh(user, alcance), ...(dto.userId ? [{ id: dto.userId }] : [])] } as any,
       select: { id: true, name: true, lastname: true, nivel: true, createdAt: true, role: { select: { namerol: true, capacidades: true, categoria: true } } },
     });
     if (!personas.length) return { filas: [], personas: [], evaluacion: [] };

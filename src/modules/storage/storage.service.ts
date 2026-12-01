@@ -32,7 +32,7 @@ import {
 import { resolverAlcance } from '../../common/permisos/alcance.js';
 import { FUNCION, tieneFuncion } from '../../common/permisos/funciones.js';
 import { tienePermiso } from '../../common/permisos/capacidades.js';
-import { personaEnAlcance } from '../rrhh/rrhh.reglas.js';
+import { personaEnEquipo } from '../rrhh/rrhh.reglas.js';
 /** Resultado de verificar un archivo ya subido a S3. */
 export interface InspectedEvidence {
   key: string;
@@ -1187,12 +1187,12 @@ export class StorageService implements OnModuleInit {
     // Evidencias de dotaciones: las ve quien consulta el módulo.
     if (m[1].toLowerCase() === 'dotaciones') return tienePermiso(user, 'dotaciones.ver');
     const alcance = resolverAlcance(user);
-    const ambito = { select: { agenciaId: true, regionId: true, agencia: { select: { regionId: true } }, bodega: { select: { regionId: true } } } } as const;
+    const ambito = { select: { id: true, agenciaId: true, regionId: true, bodegaId: true, role: { select: { namerol: true, capacidades: true } }, agencia: { select: { regionId: true } }, bodega: { select: { regionId: true } } } } as const;
 
     if (m[1].toLowerCase() === 'timbradas') {
       if (!tienePermiso(user, 'rrhh.timbradas.ver')) return false;
       const dueno = await this.prisma.user.findFirst({ where: { id: { equals: m[2], mode: 'insensitive' } }, ...ambito });
-      return !!dueno && personaEnAlcance(alcance, dueno);
+      return !!dueno && personaEnEquipo(user, alcance, dueno);
     }
 
     const adjunto = await this.prisma.tareaAdjunto.findFirst({

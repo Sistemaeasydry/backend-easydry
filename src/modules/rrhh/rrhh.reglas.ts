@@ -1,4 +1,5 @@
 import { SIN_RESULTADOS, type Alcance } from '../../common/permisos/alcance.js';
+import { FUNCION, funcionesDeRol, rolConFuncion, tieneFuncion, type CodigoFuncion } from '../../common/permisos/funciones.js';
 
 /**
  * Reglas puras de RRHH (sin base de datos): distancia, día en Ecuador y qué sitio valida la timbrada (el tipo de marca lo decide el horario, en rrhh.horarios).
@@ -198,6 +199,50 @@ export function whereUsuariosEnAlcance(alcance: Alcance): Record<string, unknown
     default:
       return SIN_RESULTADOS;
   }
+}
+
+// ───────────────────────── Equipo de cada coordinación (Timbradas y horarios) ─────────────────────────
+
+/**
+ * A quién ve cada rol de coordinación en Timbradas: solo a su equipo, no a todo su alcance. El coordinador de bodega, a sus asistentes;
+ * el de mantenimiento, a los técnicos; el de servicios especiales, a los pulidores; el regional, a lavadores, líderes, backups y auxiliares.
+ * Siempre se ve también a sí mismo. `null` = sin restricción por rol (administradores, Talento Humano, líderes de agencia…): ven todo su alcance.
+ */
+export function funcionesDelEquipo(user: any): CodigoFuncion[] | null {
+  if (tieneFuncion(user, FUNCION.ADMINISTRADOR)) return null;
+  if (tieneFuncion(user, FUNCION.COORD_BODEGA)) return [FUNCION.ASISTENTE_BODEGA];
+  if (tieneFuncion(user, FUNCION.COORD_MANTENIMIENTO)) return [FUNCION.TECNICO];
+  if (tieneFuncion(user, FUNCION.COORD_ESPECIALES)) return [FUNCION.PULIDOR];
+  if (tieneFuncion(user, FUNCION.SUPERVISOR)) return [FUNCION.LAVADOR, FUNCION.LIDER_AGENCIA];
+  return null;
+}
+
+/** El coordinador de bodega que tiene una bodega asignada ve solo a los asistentes de esa bodega. */
+const bodegaDelCoordinador = (user: any): string | null => (tieneFuncion(user, FUNCION.COORD_BODEGA) ? (user?.bodegaId ?? null) : null);
+
+/** Filtro de Prisma sobre `User`: las personas de su alcance que además son de su equipo (y él mismo). */
+export function whereEquipoRrhh(user: any, alcance: Alcance): Record<string, unknown> {
+  const base = whereUsuariosEnAlcance(alcance);
+  const funciones = funcionesDelEquipo(user);
+  if (!funciones) return base;
+  const bodegaId = bodegaDelCoordinador(user);
+  return { AND: [base, { OR: [{ id: String(user.id) }, { role: rolConFuncion(...funciones), ...(bodegaId ? { bodegaId } : {}) }] }] };
+}
+
+/** ¿Esta persona es de mi equipo? (alcance y rol). Con `funcionesDelEquipo` nulo basta el alcance. */
+export function personaEnEquipo(
+  user: any,
+  alcance: Alcance,
+  persona: PersonaAmbito & { id?: string; bodegaId?: string | null; role?: { namerol?: string | null; capacidades?: string[] | null } | null },
+): boolean {
+  if (!personaEnAlcance(alcance, persona)) return false;
+  const funciones = funcionesDelEquipo(user);
+  if (!funciones) return true;
+  if (persona.id && String(persona.id) === String(user.id)) return true;
+  const bodegaId = bodegaDelCoordinador(user);
+  if (bodegaId && persona.bodegaId !== bodegaId) return false;
+  const suyas = funcionesDeRol(persona.role?.capacidades, persona.role?.namerol);
+  return funciones.some((f) => suyas.has(f));
 }
 
 // ───────────────────────── Tareas ─────────────────────────

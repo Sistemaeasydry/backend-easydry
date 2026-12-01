@@ -64,6 +64,10 @@ describe('TimbradasService (base real)', () => {
     await crear('tecnico', 'TECNICO', { regionId: region.id });
     await crear('lider', 'LIDER', { agenciaId: agencia.id, regionId: region.id });
     await crear('supervisor', 'SUPERVISOR', { regionId: region.id });
+    await crear('coordBodega', 'COORD_BODEGA', { bodegaId: bodega.id });
+    await crear('coordMant', 'COORD_MANTENIMIENTO', { regionId: region.id });
+    await crear('coordEsp', 'COORD_SERVICIOS_ESPECIALES', { regionId: region.id });
+    await crear('pulidor', 'PULIDOR', { agenciaId: agencia.id, regionId: region.id });
     await crear('admin', 'ADMIN');
     await crear('superAdmin', 'SUPER_ADMIN');
     await crear('aprobador', 'APROBADOR', { agenciaId: agencia.id, regionId: region.id });
@@ -268,14 +272,36 @@ describe('TimbradasService (base real)', () => {
     expect(idsSup.has(ids.lavador)).toBe(true);
     // el lavador de la otra agencia de su región no pudo timbrar (sin ubicación), pero sí es de su alcance
     expect(sup.personas.map((p) => p.id)).toContain(ids.lavadorSinUb);
-    expect(idsSup.has(ids.asistente)).toBe(true); // por la región de su bodega
-    expect(idsSup.has(ids.tecnico)).toBe(true);
+    // el regional ve solo a los de las agencias (lavadores, líderes, backups, auxiliares), no al personal de bodega ni de mantenimiento
+    expect(sup.personas.map((p) => p.id)).not.toContain(ids.asistente);
+    expect(sup.personas.map((p) => p.id)).not.toContain(ids.tecnico);
+    expect(sup.personas.map((p) => p.id)).not.toContain(ids.pulidor);
 
     await marcar('lavadorOtra', { ...QUITO }).catch(() => undefined); // otra agencia sin ubicación: no se puede timbrar
     const admin = await service.equipo(rango, actores.admin);
     expect(admin.personas.length).toBeGreaterThan(sup.personas.length);
     const soloUno = await service.equipo({ ...rango, userId: ids.lavador }, actores.admin);
     expect(new Set(soloUno.filas.map((f) => f.userId))).toEqual(new Set([ids.lavador]));
+  });
+
+  it('equipo: cada coordinación ve solo a su gente y a sí misma, no a todo el personal', async () => {
+    const rango = { desde: '2031-03-01', hasta: '2031-03-31' };
+    const de = async (clave: string) => new Set((await service.equipo(rango, actores[clave])).personas.map((p) => p.id));
+
+    const bodegaEq = await de('coordBodega');
+    expect(bodegaEq).toEqual(new Set([ids.coordBodega, ids.asistente]));
+
+    const mantEq = await de('coordMant');
+    expect(mantEq).toEqual(new Set([ids.coordMant, ids.tecnico]));
+
+    const espEq = await de('coordEsp');
+    expect(espEq).toEqual(new Set([ids.coordEsp, ids.pulidor]));
+
+    const supEq = await de('supervisor');
+    expect(supEq.has(ids.supervisor)).toBe(true);
+    expect(supEq.has(ids.lider)).toBe(true);
+    expect(supEq.has(ids.lavador)).toBe(true);
+    expect(supEq.has(ids.coordBodega)).toBe(false);
   });
 
   it('se timbra a cualquier hora: la primera es la entrada y la segunda la salida, aunque las dos sean antes del mediodía', async () => {

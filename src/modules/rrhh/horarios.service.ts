@@ -4,7 +4,7 @@ import { NotificationsService } from '../notifications/notifications.service.js'
 import { resolverAlcance } from '../../common/permisos/alcance.js';
 import { FUNCION, rolConFuncion } from '../../common/permisos/funciones.js';
 import type { ActivarFinesDeSemanaDto, EditarAjusteDto, EditarHorarioDto } from './dto/rrhh.dto.js';
-import { diaComoFecha, fechaEnEcuador, personaEnAlcance, whereUsuariosEnAlcance } from './rrhh.reglas.js';
+import { diaComoFecha, fechaEnEcuador, personaEnEquipo, whereEquipoRrhh } from './rrhh.reglas.js';
 import {
   AJUSTE_POR_DEFECTO,
   aMinutos,
@@ -176,7 +176,7 @@ export class HorariosService {
   async equipo(user: any) {
     const alcance = resolverAlcance(user);
     const personas = await this.prisma.user.findMany({
-      where: { ...(whereUsuariosEnAlcance(alcance) as object), estado: 1, role: { capacidades: { has: 'rrhh.timbrar' } } },
+      where: { AND: [whereEquipoRrhh(user, alcance), { estado: 1, role: { capacidades: { has: 'rrhh.timbrar' } } }] } as any,
       select: { id: true, name: true, lastname: true, nivel: true, createdAt: true, role: { select: { namerol: true, capacidades: true, categoria: true } } },
       orderBy: [{ name: 'asc' }, { lastname: 'asc' }],
     });
@@ -213,10 +213,10 @@ export class HorariosService {
   private async personaEnMiAlcance(userId: string, user: any) {
     const persona = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, name: true, lastname: true, estado: true, agenciaId: true, regionId: true, agencia: { select: { regionId: true } }, bodega: { select: { regionId: true } }, role: { select: { capacidades: true } } },
+      select: { id: true, name: true, lastname: true, estado: true, agenciaId: true, regionId: true, bodegaId: true, agencia: { select: { regionId: true } }, bodega: { select: { regionId: true } }, role: { select: { namerol: true, capacidades: true } } },
     });
     if (!persona) throw new NotFoundException('La persona no existe.');
-    if (!personaEnAlcance(resolverAlcance(user), persona)) throw new ForbiddenException('Esta persona está fuera de tu alcance.');
+    if (!personaEnEquipo(user, resolverAlcance(user), persona)) throw new ForbiddenException('Esta persona no es de tu equipo.');
     return persona;
   }
 
