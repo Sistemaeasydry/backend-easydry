@@ -84,6 +84,28 @@ export class PlanIdDto {
   @IsUUID() planId!: string;
 }
 
+export class TallaEntregadaDto {
+  @IsString() @IsNotEmpty() @MaxLength(20) talla!: string;
+  @Type(() => Number) @IsInt() @Min(0) @Max(100000) cantidad!: number;
+}
+
+/** Las tallas de un producto para uno de los destinos elegidos. */
+export class TallasDestinoDto {
+  @IsString() @IsNotEmpty() @MaxLength(60) destino!: string;
+  @IsUUID() productoId!: string;
+  @IsArray() @ArrayMaxSize(40) @ValidateNested({ each: true }) @Type(() => TallaEntregadaDto) tallas!: TallaEntregadaDto[];
+}
+
+export class TallasItemDto {
+  @IsUUID() itemId!: string;
+  @IsArray() @ArrayMaxSize(40) @ValidateNested({ each: true }) @Type(() => TallaEntregadaDto) tallas!: TallaEntregadaDto[];
+}
+
+export class CambiarTallasDto {
+  @IsUUID() entregaId!: string;
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => TallasItemDto) items!: TallasItemDto[];
+}
+
 export class CrearEntregasDto {
   @IsUUID() planId!: string;
   /** PERSONAS: una entrega y una firma por persona. AGENCIA: una sola entrega por agencia. */
@@ -94,6 +116,8 @@ export class CrearEntregasDto {
   @IsUUID() coordinadorId!: string;
   /** Fecha en que se debe entregar, `AAAA-MM-DD` (hoy o futura). */
   @Matches(DIA) fecha!: string;
+  /** Obligatorias para cada destino y cada producto del plan que use tallas; deben sumar la cantidad que le toca. */
+  @IsOptional() @IsArray() @ArrayMaxSize(5000) @ValidateNested({ each: true }) @Type(() => TallasDestinoDto) tallas?: TallasDestinoDto[];
 }
 
 export class ReasignarEntregaDto {
@@ -126,11 +150,6 @@ export class ListarEntregasDto {
   /** Rango de fecha programada, `AAAA-MM-DD` (ambos extremos incluidos). */
   @IsOptional() @Matches(DIA) desde?: string;
   @IsOptional() @Matches(DIA) hasta?: string;
-}
-
-export class TallaEntregadaDto {
-  @IsString() @IsNotEmpty() @MaxLength(20) talla!: string;
-  @Type(() => Number) @IsInt() @Min(0) @Max(1000) cantidad!: number;
 }
 
 export class ItemEntregadoDto {

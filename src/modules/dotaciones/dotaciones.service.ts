@@ -7,6 +7,11 @@ import { NotificationsService } from '../notifications/notifications.service.js'
 import { tienePermiso } from '../../common/permisos/capacidades.js';
 import {
   agruparPorAgencia,
+  ajustarTallas,
+  faltaDeStock,
+  sumarReserva,
+  type ProductoConStock,
+  type Reservas,
   claveDestino,
   estadoVisible,
   leerTallas,
@@ -24,6 +29,7 @@ import {
 import type {
   AnularEntregaDto,
   CambiarFechaEntregaDto,
+  CambiarTallasDto,
   CrearEntregasDto,
   EstadoPlanDto,
   GuardarCategoriaDto,
@@ -47,10 +53,21 @@ const textoCruceConAgencia = (fecha: string) => `está incluida en la entrega a 
 const textoCruceConPersonas = (nombres: string[]) =>
   `hay entregas individuales pendientes: ${nombres.slice(0, 3).join(', ')}${nombres.length > 3 ? ` y ${nombres.length - 3} más` : ''}`;
 
+/** Una línea de una entrega: qué producto, cuántas unidades y de qué tallas. */
+interface LineaEntrega {
+  productoId: string;
+  cantidad: number;
+  tallas: TallaEntregada[];
+}
+/** Las tallas que llevó cada producto la vez anterior. */
+type TallasPrevias = Map<string, TallaEntregada[]>;
+const tallasDe = (items: Array<{ productoId: string; tallas: unknown }>): TallasPrevias => new Map(items.map((i) => [i.productoId, leerTallas(i.tallas)]));
+const comoJson = (tallas: TallaEntregada[]) => (tallas.length ? (tallas as unknown as Prisma.InputJsonValue) : Prisma.DbNull);
+
 const INCLUIR_PLAN = { items: { include: { producto: { select: { nombre: true } } } } } satisfies Prisma.PlanDotacionInclude;
 
 const INCLUIR_ENTREGA = {
-  plan: { select: { id: true, nombre: true, tipo: true, cadaMeses: true } },
+  plan: { select: { id: true, nombre: true, tipo: true, cadaMeses: true, activo: true } },
   persona: { select: { id: true, name: true, lastname: true, role: { select: { namerol: true } }, agencia: { select: { nombre: true } } } },
   items: {
     include: {
@@ -122,10 +139,57 @@ export class DotacionesService {
       orderBy: [{ categoria: { nombre: 'asc' } }, { nombre: 'asc' }],
       include: { categoria: { select: { id: true, nombre: true } }, tallas: { orderBy: { orden: 'asc' } } },
     });
+    const reservas = await this.reservas(this.prisma);
     return productos.map((p) => ({
       id: p.id, nombre: p.nombre, categoriaId: p.categoriaId, categoria: p.categoria.nombre, stock: p.stock, activo: p.activo,
-      usaTallas: p.usaTallas, tallas: p.tallas.map((t) => ({ id: t.id, nombre: t.nombre, stock: t.stock })),
+      reservado: reservas.get(p.id)?.total ?? 0,
+      usaTallas: p.usaTallas, tallas: p.tallas.map((t) => ({ id: t.id, nombre: t.nombre, stock: t.stock, reservado: reservas.get(p.id)?.porTalla.get(t.nombre) ?? 0 })),
     }));
+  }
+
+  // ───────────────────────── Reservas ─────────────────────────
+
+  /**
+   * Apartan stock las entregas atrasadas y de hoy, y las futuras creadas a mano de un plan activo. Las repeticiones que programa el
+   * sistema no apartan nada hasta el día que tocan. Se calcula al momento: anular, omitir o registrar libera solo.
+   */
+  private async reservas(db: Prisma.TransactionClient, excluirEntregaId?: string): Promise<Reservas> {
+    const hoy = diaComoFecha(fechaEnEcuador(new Date()).dia);
+    const items = await db.entregaDotacionItem.findMany({
+      where: {
+        entrega: {
+          estado: 'PENDIENTE',
+          ...(excluirEntregaId ? { id: { not: excluirEntregaId } } : {}),
+          OR: [{ fechaProgramada: { lte: hoy } }, { automatica: false, plan: { activo: true } }],
+        },
+      },
+      select: { productoId: true, cantidadPlan: true, tallas: true },
+    });
+    const reservas: Reservas = new Map();
+    for (const i of items) sumarReserva(reservas, i.productoId, i.cantidadPlan, leerTallas(i.tallas));
+    return reservas;
+  }
+
+  /** Quien vaya a apartar stock espera su turno: así dos a la vez no reservan las mismas unidades. */
+  private async bloquearStock(tx: Prisma.TransactionClient): Promise<void> {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('dotaciones-stock'))`;
+  }
+
+  private async productosConStock(db: Prisma.TransactionClient, ids: string[]): Promise<Map<string, ProductoConStock>> {
+    const lista = await db.productoDotacion.findMany({ where: { id: { in: ids } }, include: { tallas: { orderBy: { orden: 'asc' } } } });
+    return new Map(lista.map((p) => [p.id, p]));
+  }
+
+  /** Las tallas elegidas para una línea: obligatorias si el producto las usa, existentes y sumando la cantidad. */
+  private tallasElegidas(producto: ProductoConStock, cantidad: number, enviadas: TallaEntregada[] | undefined, para: string): TallaEntregada[] {
+    if (!producto.usaTallas) return [];
+    const elegidas = (enviadas ?? []).filter((t) => t.cantidad > 0);
+    const inexistente = elegidas.find((t) => !producto.tallas.some((x) => x.nombre === t.talla));
+    if (inexistente) throw new BadRequestException(`«${producto.nombre}» no tiene la talla ${inexistente.talla}.`);
+    if (elegidas.reduce((n, t) => n + t.cantidad, 0) !== cantidad) {
+      throw new BadRequestException(`Elige las tallas de «${producto.nombre}» para ${para}: deben sumar ${cantidad}.`);
+    }
+    return this.repartoDeTallas(producto.nombre, cantidad, elegidas);
   }
 
   async guardarProducto(dto: GuardarProductoDto) {
@@ -160,7 +224,10 @@ export class DotacionesService {
     dto: GuardarProductoDto,
   ): Promise<void> {
     if (!producto.usaTallas) {
-      if (antes?.usaTallas) await tx.tallaDotacion.deleteMany({ where: { productoId: producto.id } });
+      if (antes?.usaTallas) {
+        await tx.tallaDotacion.deleteMany({ where: { productoId: producto.id } });
+        await tx.entregaDotacionItem.updateMany({ where: { productoId: producto.id, entrega: { estado: 'PENDIENTE' } }, data: { tallas: Prisma.DbNull } });
+      }
       return;
     }
     if (!dto.tallas && antes?.usaTallas) return;
@@ -186,9 +253,15 @@ export class DotacionesService {
       previa: id ? actuales.find((a) => a.id === id) : actuales.find((a) => !conId.has(a.id) && a.nombre.toLowerCase() === nombre.toLowerCase()),
     }));
     const conservadas = new Set(filas.map((f) => f.previa?.id));
+    const pendientes = actuales.length
+      ? await tx.entregaDotacionItem.findMany({ where: { productoId: producto.id, entrega: { estado: 'PENDIENTE' } }, select: { id: true, tallas: true } })
+      : [];
     for (const t of actuales) {
       if (conservadas.has(t.id)) continue;
       if (t.stock > 0) throw new BadRequestException(`No se puede quitar la talla «${t.nombre}»: todavía tiene ${t.stock} en stock.`);
+      if (pendientes.some((i) => leerTallas(i.tallas).some((x) => x.talla === t.nombre))) {
+        throw new BadRequestException(`No se puede quitar la talla «${t.nombre}»: hay entregas pendientes con ella. Cámbiales la talla primero.`);
+      }
       await tx.tallaDotacion.delete({ where: { id: t.id } });
     }
     // Primero se apartan los nombres que cambian, para que intercambiar dos tallas no choque con el nombre único.
@@ -198,6 +271,14 @@ export class DotacionesService {
     for (const [orden, { nombre, previa }] of filas.entries()) {
       if (previa) await tx.tallaDotacion.update({ where: { id: previa.id }, data: { nombre, orden } });
       else await tx.tallaDotacion.create({ data: { productoId: producto.id, nombre, orden, stock: activando ? (reparto.get(nombre.toLowerCase()) ?? 0) : 0 } });
+    }
+    // Las entregas pendientes siguen apuntando a su talla aunque cambie de nombre.
+    const nuevos = new Map(filas.flatMap((f) => (f.previa && f.previa.nombre !== f.nombre ? [[f.previa.nombre, f.nombre] as const] : [])));
+    if (!nuevos.size) return;
+    for (const i of pendientes) {
+      const tallas = leerTallas(i.tallas);
+      if (!tallas.some((t) => nuevos.has(t.talla))) continue;
+      await tx.entregaDotacionItem.update({ where: { id: i.id }, data: { tallas: comoJson(tallas.map((t) => ({ ...t, talla: nuevos.get(t.talla) ?? t.talla }))) } });
     }
   }
 
@@ -429,14 +510,60 @@ export class DotacionesService {
         .map((p) => nombreDe(p!));
       return nombres.length ? textoCruceConPersonas(nombres) : null;
     };
+    const productos = await this.productosConStock(this.prisma, plan.items.map((i) => i.productoId));
+    const reservas = await this.reservas(this.prisma);
+    const anteriores = await this.ultimasTallas([...productos.values()].filter((p) => p.usaTallas).map((p) => p.id));
     const presentar = (modo: ModoEntrega) =>
       this.destinosDelPlan(plan, modo, personas)
-        .map((d) => ({
-          id: d.id, nombre: d.nombre, rol: d.rol, agencia: d.agenciaNombre, personas: d.personas,
-          pendiente: pendiente.get(d.clave) ?? null, cruce: cruce(d), ultimaEntrega: ultima.get(d.clave) ?? null,
-        }))
+        .map((d) => {
+          const tallasSugeridas: Record<string, TallaEntregada[]> = {};
+          for (const i of plan.items) {
+            const p = productos.get(i.productoId);
+            const sugeridas = p?.usaTallas
+              ? ajustarTallas(anteriores.get(`${d.clave}|${i.productoId}`), i.cantidad * d.personas, p.tallas.map((t) => t.nombre))
+              : [];
+            if (sugeridas.length) tallasSugeridas[i.productoId] = sugeridas;
+          }
+          return {
+            id: d.id, nombre: d.nombre, rol: d.rol, agencia: d.agenciaNombre, personas: d.personas, tallasSugeridas,
+            pendiente: pendiente.get(d.clave) ?? null, cruce: cruce(d), ultimaEntrega: ultima.get(d.clave) ?? null,
+          };
+        })
         .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
-    return { personas: presentar('PERSONAS'), agencias: presentar('AGENCIA') };
+    return {
+      personas: presentar('PERSONAS'),
+      agencias: presentar('AGENCIA'),
+      // `cantidad` es por persona; a una agencia le toca esa cantidad por cada una de las suyas.
+      productos: plan.items.flatMap((i) => {
+        const p = productos.get(i.productoId);
+        if (!p) return [];
+        const r = reservas.get(p.id);
+        return [{
+          productoId: p.id, producto: p.nombre, cantidad: i.cantidad, usaTallas: p.usaTallas, disponible: p.stock - (r?.total ?? 0),
+          tallas: p.tallas.map((t) => ({ nombre: t.nombre, stock: t.stock, disponible: t.stock - (r?.porTalla.get(t.nombre) ?? 0) })),
+        }];
+      }),
+    };
+  }
+
+  /**
+   * Las últimas tallas de cada destino para cada producto, vengan del plan que vengan (las anuladas no cuentan). La clave es
+   * `<destino>|<producto>`, donde el destino es la persona o `agencia:<id>`.
+   */
+  private async ultimasTallas(productos: string[]): Promise<Map<string, TallaEntregada[]>> {
+    const salida = new Map<string, TallaEntregada[]>();
+    if (!productos.length) return salida;
+    const items = await this.prisma.entregaDotacionItem.findMany({
+      where: { productoId: { in: productos }, entrega: { estado: { not: 'ANULADA' } } },
+      select: { productoId: true, tallas: true, entrega: { select: { claveDestino: true } } },
+      orderBy: [{ entrega: { fechaProgramada: 'desc' } }, { entrega: { createdAt: 'desc' } }],
+    });
+    for (const i of items) {
+      const clave = `${i.entrega.claveDestino}|${i.productoId}`;
+      const tallas = leerTallas(i.tallas);
+      if (tallas.length && !salida.has(clave)) salida.set(clave, tallas);
+    }
+    return salida;
   }
 
   /** Crea una entrega por destino elegido. No se crea a quien ya tiene una pendiente de ese plan, suya o dentro de la de su agencia. */
@@ -450,14 +577,28 @@ export class DotacionesService {
       if (!destino) throw new BadRequestException('Alguno de los elegidos no entra en este plan.');
       return destino;
     });
+    const enviadas = new Map((dto.tallas ?? []).map((t) => [`${t.destino}|${t.productoId}`, t.tallas]));
     const resultado = await this.prisma.$transaction(
       async (tx) => {
+        await this.bloquearStock(tx);
+        const productos = await this.productosConStock(tx, plan.items.map((i) => i.productoId));
+        const reservas = await this.reservas(tx);
         let creadas = 0;
         const noCreadas: Array<{ nombre: string; motivo: string }> = [];
         for (const d of elegidos) {
-          const motivo = await this.crearEntrega(tx, plan, d, dto.fecha, dto.coordinadorId);
+          const lineas: LineaEntrega[] = plan.items.map((i) => {
+            const cantidad = i.cantidad * d.personas;
+            return { productoId: i.productoId, cantidad, tallas: this.tallasElegidas(productos.get(i.productoId)!, cantidad, enviadas.get(`${d.id}|${i.productoId}`), d.nombre) };
+          });
+          const motivo = await this.crearEntrega(tx, plan.id, d, dto.fecha, dto.coordinadorId, lineas, {
+            automatica: false,
+            impedimento: () => faltaDeStock(productos, reservas, lineas),
+          });
           if (motivo) noCreadas.push({ nombre: d.nombre, motivo });
-          else creadas++;
+          else {
+            creadas++;
+            for (const l of lineas) sumarReserva(reservas, l.productoId, l.cantidad, l.tallas);
+          }
         }
         return { creadas, noCreadas };
       },
@@ -494,25 +635,29 @@ export class DotacionesService {
   /** Inserta la entrega, salvo que ese destino ya esté cubierto. Devuelve por qué no se creó, o null si se creó. */
   private async crearEntrega(
     tx: Prisma.TransactionClient,
-    plan: { id: string; items: Array<{ productoId: string; cantidad: number }> },
+    planId: string,
     destino: ReturnType<DotacionesService['destinosDelPlan']>[number],
     fecha: string,
     coordinadorId: string | null,
+    lineas: LineaEntrega[],
+    opciones: { automatica: boolean; impedimento?: () => string | null },
   ): Promise<string | null> {
     const fechaProgramada = diaComoFecha(fecha);
     const ya = await tx.entregaDotacion.findFirst({
-      where: { planId: plan.id, claveDestino: destino.clave, OR: [{ estado: 'PENDIENTE' }, { fechaProgramada }] },
+      where: { planId, claveDestino: destino.clave, OR: [{ estado: 'PENDIENTE' }, { fechaProgramada }] },
       select: { estado: true, fechaProgramada: true },
     });
     if (ya) return ya.estado === 'PENDIENTE' ? `ya tiene una pendiente para el ${dia(ya.fechaProgramada)}` : `ya tiene una entrega en la fecha ${fecha}`;
-    const cruce = await this.cruceDeModos(tx, plan.id, destino);
+    const cruce = await this.cruceDeModos(tx, planId, destino);
     if (cruce) return cruce;
+    const impedimento = opciones.impedimento?.();
+    if (impedimento) return impedimento;
     await tx.entregaDotacion.create({
       data: {
-        planId: plan.id, personaId: destino.personaId, claveDestino: destino.clave, fechaProgramada, coordinadorId,
+        planId, personaId: destino.personaId, claveDestino: destino.clave, fechaProgramada, coordinadorId, automatica: opciones.automatica,
         agenciaId: destino.agenciaId, regionId: destino.regionId,
         personasCubiertas: destino.personaId ? null : destino.personas,
-        items: { create: plan.items.map((i) => ({ productoId: i.productoId, cantidadPlan: i.cantidad * destino.personas })) },
+        items: { create: lineas.map((l) => ({ productoId: l.productoId, cantidadPlan: l.cantidad, tallas: comoJson(l.tallas) })) },
       },
     });
     return null;
@@ -526,6 +671,7 @@ export class DotacionesService {
     tx: Prisma.TransactionClient,
     entrega: { planId: string; personaId: string | null; agenciaId: string | null; coordinadorId: string | null },
     desde: string,
+    previas: TallasPrevias,
   ): Promise<{ siguienteFecha: string | null; aviso: string | null }> {
     const sinSiguiente = (motivo: string) => ({ siguienteFecha: null, aviso: `No se programó la siguiente entrega: ${motivo}.` });
     const plan = await tx.planDotacion.findUnique({ where: { id: entrega.planId }, include: { items: true } });
@@ -540,9 +686,20 @@ export class DotacionesService {
     const hoy = fechaEnEcuador(new Date()).dia;
     const fecha = calculada < hoy ? hoy : calculada;
     const asignable = !!entrega.coordinadorId && !(await this.motivoCoordinadorInvalido(entrega.coordinadorId, tx));
-    const motivo = await this.crearEntrega(tx, plan, destino, fecha, asignable ? entrega.coordinadorId : null);
+    // Lleva las mismas tallas que la anterior (se pueden cambiar después). No se exige stock: es para dentro de meses.
+    const productos = await this.productosConStock(tx, plan.items.map((i) => i.productoId));
+    const lineas: LineaEntrega[] = plan.items.map((i) => {
+      const p = productos.get(i.productoId)!;
+      const cantidad = i.cantidad * destino.personas;
+      return { productoId: i.productoId, cantidad, tallas: p.usaTallas ? ajustarTallas(previas.get(i.productoId), cantidad, p.tallas.map((t) => t.nombre)) : [] };
+    });
+    const motivo = await this.crearEntrega(tx, plan.id, destino, fecha, asignable ? entrega.coordinadorId : null, lineas, { automatica: true });
     if (motivo) return sinSiguiente(`${destino.nombre} ${motivo}`);
-    return { siguienteFecha: fecha, aviso: asignable ? null : `La siguiente entrega (${fecha}) quedó sin asignar: elige quién la hará.` };
+    const avisos = [
+      ...(asignable ? [] : [`La siguiente entrega (${fecha}) quedó sin asignar: elige quién la hará.`]),
+      ...(lineas.some((l) => productos.get(l.productoId)!.usaTallas && !l.tallas.length) ? [`La siguiente entrega (${fecha}) quedó sin talla en algún producto: elígela antes de entregar.`] : []),
+    ];
+    return { siguienteFecha: fecha, aviso: avisos.join(' ') || null };
   }
 
   async reasignarEntrega(dto: ReasignarEntregaDto) {
@@ -555,6 +712,34 @@ export class DotacionesService {
       await this.avisarCoordinador(dto.coordinadorId, 'Te asignaron una entrega de dotación', `${entrega.plan.nombre}: para el ${dia(entrega.fechaProgramada)}.`);
     }
     return { id: dto.entregaId, coordinadorId: dto.coordinadorId };
+  }
+
+  /** Cambia las tallas de una entrega que aún no se hace. Si ya aparta stock, las nuevas tienen que estar disponibles. */
+  async cambiarTallas(dto: CambiarTallasDto) {
+    const enviadas = new Map(dto.items.map((i) => [i.itemId, i.tallas]));
+    await this.prisma.$transaction(async (tx) => {
+      await this.bloquearStock(tx);
+      const entrega = await tx.entregaDotacion.findUnique({ where: { id: dto.entregaId }, include: { items: true, plan: { select: { activo: true } } } });
+      if (!entrega) throw new NotFoundException('La entrega no existe.');
+      if (entrega.estado !== 'PENDIENTE') throw new BadRequestException('Solo se pueden cambiar las tallas de una entrega pendiente.');
+      if ([...enviadas.keys()].some((id) => !entrega.items.some((i) => i.id === id))) throw new BadRequestException('Hay un producto que no pertenece a la entrega.');
+      const productos = await this.productosConStock(tx, entrega.items.map((i) => i.productoId));
+      const cambios = entrega.items.filter((i) => enviadas.has(i.id)).map((i) => ({
+        id: i.id, productoId: i.productoId, cantidad: i.cantidadPlan,
+        tallas: this.tallasElegidas(productos.get(i.productoId)!, i.cantidadPlan, enviadas.get(i.id), 'esta entrega'),
+      }));
+      if (this.reservaStock(entrega, fechaEnEcuador(new Date()).dia)) {
+        const motivo = faltaDeStock(productos, await this.reservas(tx, entrega.id), cambios);
+        if (motivo) throw new BadRequestException(`No se pueden elegir esas tallas: ${motivo}.`);
+      }
+      for (const c of cambios) await tx.entregaDotacionItem.update({ where: { id: c.id }, data: { tallas: comoJson(c.tallas) } });
+    });
+    return this.entregaRegistrada(dto.entregaId);
+  }
+
+  /** La misma regla de `reservas`, para una entrega pendiente. */
+  private reservaStock(e: { fechaProgramada: Date; automatica: boolean; plan: { activo: boolean } }, hoy: string): boolean {
+    return dia(e.fechaProgramada) <= hoy || (!e.automatica && e.plan.activo);
   }
 
   /** Cambia el día de una entrega que aún no se hace. */
@@ -581,7 +766,7 @@ export class DotacionesService {
    * ciclo; si se pide, programa la siguiente contando desde la fecha anulada.
    */
   async anularEntrega(dto: AnularEntregaDto, user: any) {
-    const entrega = await this.prisma.entregaDotacion.findUnique({ where: { id: dto.entregaId }, include: { plan: { select: { nombre: true } } } });
+    const entrega = await this.prisma.entregaDotacion.findUnique({ where: { id: dto.entregaId }, include: { items: true, plan: { select: { nombre: true } } } });
     if (!entrega) throw new NotFoundException('La entrega no existe.');
     if (entrega.estado !== 'PENDIENTE') throw new BadRequestException('Solo se puede anular una entrega pendiente.');
     const resultado = await this.prisma.$transaction(async (tx) => {
@@ -594,7 +779,7 @@ export class DotacionesService {
         },
       });
       if (anulada.count === 0) throw new BadRequestException('Solo se puede anular una entrega pendiente.');
-      return dto.programarSiguiente ? this.programarSiguiente(tx, entrega, dia(entrega.fechaProgramada)) : { siguienteFecha: null, aviso: null };
+      return dto.programarSiguiente ? this.programarSiguiente(tx, entrega, dia(entrega.fechaProgramada), tallasDe(entrega.items)) : { siguienteFecha: null, aviso: null };
     });
     if (entrega.coordinadorId && entrega.coordinadorId !== String(user.id)) {
       await this.avisarCoordinador(entrega.coordinadorId, 'Se anuló una entrega de dotación', `${entrega.plan.nombre}: la del ${dia(entrega.fechaProgramada)}.`);
@@ -627,7 +812,7 @@ export class DotacionesService {
 
   // ───────────────────────── Entregas ─────────────────────────
 
-  private presentarEntrega(e: EntregaCompleta, agencias: Map<string, string> = new Map(), coordinadores: Map<string, string> = new Map()) {
+  private presentarEntrega(e: EntregaCompleta, agencias: Map<string, string> = new Map(), coordinadores: Map<string, string> = new Map(), reservas: Reservas = new Map()) {
     return {
       id: e.id,
       planId: e.planId,
@@ -645,12 +830,15 @@ export class DotacionesService {
       firmada: !!e.firmaRecibe,
       fechaProgramada: dia(e.fechaProgramada),
       estado: e.estado,
+      /** Sus unidades están apartadas (ya van dentro de lo reservado). */
+      reserva: e.estado === 'PENDIENTE' && this.reservaStock({ ...e, plan: { activo: e.plan.activo } }, fechaEnEcuador(new Date()).dia),
       entregadaEn: e.entregadaEn,
       nota: e.nota,
       items: e.items.map((i) => ({
         id: i.id, productoId: i.productoId, producto: i.producto.nombre, categoria: i.producto.categoria.nombre,
         stock: i.producto.stock, cantidadPlan: i.cantidadPlan, cantidadEntregada: i.cantidadEntregada,
-        usaTallas: i.producto.usaTallas, tallasStock: i.producto.tallas.map((t) => ({ nombre: t.nombre, stock: t.stock })),
+        usaTallas: i.producto.usaTallas,
+        tallasStock: i.producto.tallas.map((t) => ({ nombre: t.nombre, stock: t.stock, disponible: t.stock - (reservas.get(i.productoId)?.porTalla.get(t.nombre) ?? 0) })),
         tallas: leerTallas(i.tallas),
       })),
       evidencias: e.evidencias.map((v) => ({ id: v.id, key: v.key, nombre: v.nombre, mime: v.mime })),
@@ -668,7 +856,8 @@ export class DotacionesService {
       (agenciaIds.length ? await this.prisma.agencia.findMany({ where: { id: { in: agenciaIds } }, select: { id: true, nombre: true } }) : []).map((a) => [a.id, a.nombre]),
     );
     const coordinadores = await this.nombresDeCoordinadores(lista.map((e) => e.coordinadorId));
-    return lista.map((e) => this.presentarEntrega(e, agencias, coordinadores));
+    const reservas = await this.reservas(this.prisma);
+    return lista.map((e) => this.presentarEntrega(e, agencias, coordinadores, reservas));
   }
 
   /**
@@ -797,13 +986,15 @@ export class DotacionesService {
         data: { estado: 'ENTREGADA', entregadaEn: new Date(), entregadaPorId: userId, nota: dto.nota?.trim() || null, recibeNombre, firmaRecibe: dto.firmaRecibe },
       });
       if (cerrada.count === 0) throw new BadRequestException('Esa entrega ya fue registrada.');
+      const llevadas = tallasDe(entrega.items);
       for (const item of entrega.items) {
         const enviado = enviados.get(item.id);
         const cant = enviado?.cantidadEntregada ?? 0;
         const tallas = item.producto.usaTallas ? this.repartoDeTallas(item.producto.nombre, cant, enviado?.tallas ?? []) : [];
+        if (tallas.length) llevadas.set(item.productoId, tallas);
         await tx.entregaDotacionItem.update({
           where: { id: item.id },
-          data: { cantidadEntregada: cant, tallas: tallas.length ? (tallas as unknown as Prisma.InputJsonValue) : Prisma.DbNull },
+          data: { cantidadEntregada: cant, tallas: comoJson(tallas) },
         });
         if (cant <= 0) continue;
         // Un movimiento por talla; los productos sin tallas, uno solo.
@@ -826,7 +1017,7 @@ export class DotacionesService {
         }
       }
       await tx.entregaDotacionEvidencia.createMany({ data: evidencias.map((e) => ({ ...e, entregaId: entrega.id })) });
-      return this.programarSiguiente(tx, entrega, hoy);
+      return this.programarSiguiente(tx, entrega, hoy, llevadas);
     });
     return { ...(await this.entregaRegistrada(dto.entregaId)), ...siguiente };
   }
@@ -840,7 +1031,7 @@ export class DotacionesService {
   }
 
   async omitirEntrega(dto: OmitirEntregaDto, user: any) {
-    const entrega = await this.prisma.entregaDotacion.findUnique({ where: { id: dto.entregaId } });
+    const entrega = await this.prisma.entregaDotacion.findUnique({ where: { id: dto.entregaId }, include: { items: true } });
     if (!entrega) throw new NotFoundException('La entrega no existe.');
     this.exigirAcceso(entrega.coordinadorId, user);
     if (entrega.estado !== 'PENDIENTE') throw new BadRequestException('Solo se puede omitir una entrega pendiente.');
@@ -851,7 +1042,7 @@ export class DotacionesService {
         data: { estado: 'OMITIDA', nota: dto.motivo.trim(), entregadaPorId: String(user.id), entregadaEn: new Date() },
       });
       if (cerrada.count === 0) throw new BadRequestException('Solo se puede omitir una entrega pendiente.');
-      return dto.noRepetir ? { siguienteFecha: null, aviso: null } : this.programarSiguiente(tx, entrega, hoy);
+      return dto.noRepetir ? { siguienteFecha: null, aviso: null } : this.programarSiguiente(tx, entrega, hoy, tallasDe(entrega.items));
     });
     return { id: dto.entregaId, estado: 'OMITIDA', ...siguiente };
   }

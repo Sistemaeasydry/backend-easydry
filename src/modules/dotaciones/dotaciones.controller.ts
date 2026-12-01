@@ -6,6 +6,7 @@ import { DotacionesService } from './dotaciones.service.js';
 import {
   AnularEntregaDto,
   CambiarFechaEntregaDto,
+  CambiarTallasDto,
   CrearEntregasDto,
   EntregaIdDto,
   EstadoPlanDto,
@@ -176,6 +177,14 @@ export class DotacionesController {
   @ApiOperation({ summary: 'Cambiar quién hace una entrega pendiente' })
   reasignarEntrega(@Body() dto: ReasignarEntregaDto) {
     return this.dotaciones.reasignarEntrega(dto);
+  }
+
+  @Permiso(...GESTIONAR_PLANES)
+  @Post('entregas/tallas')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Cambiar las tallas de una entrega pendiente' })
+  cambiarTallas(@Body() dto: CambiarTallasDto) {
+    return this.dotaciones.cambiarTallas(dto);
   }
 
   @Permiso(...GESTIONAR_PLANES)

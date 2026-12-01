@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agruparPorAgencia, claveDestino, compararEntregas, FIRMA_PNG, momentoDeEntrega, estadoVisible, normalizarTallas, personaEnPlan, siguienteEntrega, sumarMeses, textoTallas } from './dotaciones.reglas.js';
+import { ajustarTallas, agruparPorAgencia, claveDestino, compararEntregas, FIRMA_PNG, momentoDeEntrega, estadoVisible, normalizarTallas, personaEnPlan, siguienteEntrega, sumarMeses, textoTallas } from './dotaciones.reglas.js';
 
 describe('sumarMeses', () => {
   it('conserva el día y cruza de año', () => {
@@ -120,5 +120,18 @@ describe('entrega a la agencia completa', () => {
     expect(FIRMA_PNG.test('data:image/png;base64,iVBORw0KGgo=')).toBe(true);
     expect(FIRMA_PNG.test('data:image/jpeg;base64,AAAA')).toBe(false);
     expect(FIRMA_PNG.test('<script>')).toBe(false);
+  });
+});
+
+describe('ajustarTallas: las tallas de la vez anterior adaptadas a la cantidad de ahora', () => {
+  const validas = ['S', 'M', 'L'];
+  const t = (talla: string, cantidad: number) => ({ talla, cantidad });
+  it('las copia, las completa o las recorta, y descarta las que ya no existen', () => {
+    expect(ajustarTallas([t('M', 2), t('L', 1)], 3, validas)).toEqual([t('M', 2), t('L', 1)]);
+    expect(ajustarTallas([t('M', 1)], 4, validas)).toEqual([t('M', 4)]);
+    expect(ajustarTallas([t('S', 1), t('M', 3)], 6, validas)).toEqual([t('S', 1), t('M', 5)]);
+    expect(ajustarTallas([t('M', 2), t('L', 2)], 3, validas)).toEqual([t('M', 2), t('L', 1)]);
+    expect(ajustarTallas([t('XL', 2)], 2, validas)).toEqual([]);
+    expect(ajustarTallas(undefined, 2, validas)).toEqual([]);
   });
 });
