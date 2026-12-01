@@ -212,6 +212,8 @@ export interface EvaluacionDia {
   /** Todo lo que se salió del horario (un día puede tener, por ejemplo, atraso y salida tardía). */
   observaciones: EstadoDia[];
   horario: { entrada: string; salida: string } | null;
+  /** Horas que marca el horario ese día; null en día libre o sin horario. */
+  horasProgramadas: number | null;
   entradaReal: string | null;
   salidaReal: string | null;
   /** Estado de cada marca frente al horario; null si no hay marca o ese día no se juzga (libre, sin horario, timbrada voluntaria). */
@@ -231,7 +233,7 @@ export interface EvaluacionDia {
 const horas = (minutos: number) => Math.round((minutos / 60) * 100) / 100;
 
 const VACIA: Omit<EvaluacionDia, 'estado' | 'observaciones'> = {
-  horario: null, entradaReal: null, salidaReal: null, puntualidadEntrada: null, puntualidadSalida: null, minutosEntrada: null, minutosSalida: null, horasReales: null, horasDentroHorario: null, minutosDespuesSalida: null,
+  horario: null, horasProgramadas: null, entradaReal: null, salidaReal: null, puntualidadEntrada: null, puntualidadSalida: null, minutosEntrada: null, minutosSalida: null, horasReales: null, horasDentroHorario: null, minutosDespuesSalida: null,
 };
 
 export interface EntradaEvaluacion {
@@ -255,7 +257,7 @@ export function evaluarDia(x: EntradaEvaluacion): EvaluacionDia {
 
   const e = aMinutos(dia.entrada);
   const s = aMinutos(dia.salida);
-  const comunes = { ...base, horario: { entrada: dia.entrada, salida: dia.salida } };
+  const comunes = { ...base, horario: { entrada: dia.entrada, salida: dia.salida }, horasProgramadas: dia.trabaja ? horas(s - e) : null };
   // Para contar horas, una marca dentro de la tolerancia vale como la hora del horario (08:07 cuenta desde las 08:00). La salida
   // posterior a esa tolerancia cuenta tal cual. La hora real de cada marca se sigue mostrando.
   const contada = (marca: number, hora: number) => (dia.trabaja && Math.abs(marca - hora) <= ajuste.toleranciaMin ? hora : marca);

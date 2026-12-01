@@ -144,6 +144,13 @@ describe('evaluarDia · horas con tolerancia y minutos después de la salida', (
     expect(ev('08:00', '16:49')).toMatchObject({ horasReales: 8.82, horasDentroHorario: 8.82 });
   });
 
+  it('las horas programadas son las del horario, haya o no marcas; un día libre no tiene', () => {
+    expect(ev('08:30', '17:30')).toMatchObject({ horasProgramadas: 9 });
+    const sinMarcas = { dia, ajuste: AJUSTE_POR_DEFECTO, entradaMin: null, salidaMin: null };
+    expect(evaluarDia(sinMarcas)).toMatchObject({ estado: 'SIN_MARCA', horasProgramadas: 9 });
+    expect(evaluarDia({ ...sinMarcas, dia: { ...dia, trabaja: false } })).toMatchObject({ estado: 'DIA_LIBRE', horasProgramadas: null });
+  });
+
   it('muestra todos los minutos después de la salida; pasada la tolerancia suman al tiempo trabajado, no al horario', () => {
     expect(ev('08:00', '17:07')).toMatchObject({ minutosDespuesSalida: 7, horasReales: 9, horasDentroHorario: 9 });
     expect(ev('08:00', '17:30')).toMatchObject({ minutosDespuesSalida: 30, horasReales: 9.5, horasDentroHorario: 9 });

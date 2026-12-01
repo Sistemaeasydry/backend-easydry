@@ -105,7 +105,7 @@ const LIMITE_PERSONA_DIA = 60_000;
 const PUNTUALIDAD_RRHH: Record<string, string> = { A_TIEMPO: 'A tiempo', MUY_ANTES: 'Muy antes', ATRASADO: 'Atrasado' };
 /** Cómo se llama cada estado del día en el reporte de timbradas. */
 const ESTADO_DIA_RRHH: Record<string, string> = {
-  CUMPLE: 'A tiempo', ATRASO: 'Atrasado', ENTRADA_TEMPRANA: 'Entrada muy antes', SALIDA_ANTICIPADA: 'Salida muy antes', SALIDA_TARDIA: 'Salida atrasada',
+  CUMPLE: 'A tiempo', ATRASO: 'Atrasado', ENTRADA_TEMPRANA: 'Entrada muy antes', SALIDA_ANTICIPADA: 'Salida muy antes', SALIDA_TARDIA: 'Extras',
   INCOMPLETO: 'Incompleto', SIN_MARCA: 'Sin marca', DIA_LIBRE: 'Día libre', PENDIENTE: 'Pendiente', EN_CURSO: 'En curso', SIN_HORARIO: 'Sin horario',
   NO_OBLIGATORIO: 'No obligatorio timbrar', REGISTRADO: 'Registrado',
 };
@@ -1540,11 +1540,12 @@ export class ReportesService {
             sitio: sitioDelDia.get(`${e.userId}|${e.dia}`) ?? '',
             estado: ESTADO_DIA_RRHH[e.estado] ?? e.estado,
             estadoEntrada: PUNTUALIDAD_RRHH[e.puntualidadEntrada ?? ''] ?? '',
-            estadoSalida: PUNTUALIDAD_RRHH[e.puntualidadSalida ?? ''] ?? '',
+            // En la salida, pasarse de la hora no es un atraso: son extras.
+            estadoSalida: e.puntualidadSalida === 'ATRASADO' ? 'Extras' : (PUNTUALIDAD_RRHH[e.puntualidadSalida ?? ''] ?? ''),
             minutosEntrada: e.minutosEntrada,
-            minutosDespues: e.minutosDespuesSalida,
+            horasProgramadas: e.horasProgramadas,
             horas: e.horasReales,
-            horasHorario: e.horasDentroHorario,
+            minutosExtras: e.minutosDespuesSalida,
           },
         };
       })
