@@ -2508,6 +2508,8 @@ model EntregaDotacion {
   persona           User?        @relation(fields: [personaId], references: [id])
   /// Coordinador que sale a entregar: solo él la ve y la registra (quien gestiona dotaciones ve todas).
   coordinadorId     String?
+  /// La programó el sistema al cerrar la anterior: no reserva stock hasta el día que toca.
+  automatica        Boolean      @default(false)
   /// personaId, o `agencia:<id>` en modo AGENCIA: identifica el destino para no repetir la entrega.
   claveDestino      String
   /// Cuántas personas cubre la entrega a una agencia (las cantidades del plan se multiplican por esto).
