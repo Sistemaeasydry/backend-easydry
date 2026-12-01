@@ -700,7 +700,7 @@ export const REPORTES: readonly ReporteDef[] = [
       col('minutosEntrada', 'Min. vs entrada', 'numero', 8),
       col('horasProgramadas', 'Horas programadas', 'numero', 8),
       col('horas', 'Horas trabajadas', 'numero', 8),
-      col('minutosExtras', 'Minutos extras', 'numero', 8),
+      col('horasExtras', 'Horas extras', 'texto', 9),
     ],
     totales: (f) => [
       cuenta(f),
