@@ -11,7 +11,7 @@ export const DIAS_SEMANA = 7;
 export const NOMBRES_DIA = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'] as const;
 
 export interface DiaHorario {
-  /** false = día libre: no se puede timbrar y no genera registro. */
+  /** false = día libre: sin marcas no genera registro; si la persona timbra, se cuenta el tiempo sin evaluar puntualidad. */
   trabaja: boolean;
   /** HH:mm */
   entrada: string;
@@ -36,7 +36,7 @@ export const horarioPorDefectoDe = (dia: string): SemanaHorario => (dia >= HORAR
 export interface AjusteHorario {
   /** Minutos de gracia antes y después de la hora del horario: dentro de ellos la marca es puntual. */
   toleranciaMin: number;
-  /** Minutos antes y después de la hora del horario en los que se puede timbrar. Fuera de la ventana no se deja timbrar. */
+  /** Minutos después de la salida tras los que se avisa que falta marcarla. No limita a qué hora se puede timbrar. */
   ventanaMin: number;
 }
 
@@ -56,13 +56,13 @@ export const aHHMM = (minutos: number): string => {
   return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 };
 
-/** Antes de este minuto una marca es la Entrada; desde él, la Salida. */
+/** Mediodía: separa la entrada de la salida en un horario, y desde él se avisa de quien aún no ha marcado nada. */
 export const MEDIODIA_MIN = 12 * 60;
 
-/** Un horario tiene que poder marcarse: la entrada antes del mediodía y la salida desde el mediodía. */
+/** Un horario lleva la entrada antes del mediodía y la salida desde el mediodía. */
 export function problemaDeMediodia(entrada: string, salida: string): string | null {
-  if (aMinutos(entrada) >= MEDIODIA_MIN) return 'la entrada debe ser antes de las 12:00 (desde el mediodía las marcas cuentan como salida).';
-  if (aMinutos(salida) < MEDIODIA_MIN) return 'la salida debe ser desde las 12:00 (antes del mediodía las marcas cuentan como entrada).';
+  if (aMinutos(entrada) >= MEDIODIA_MIN) return 'la entrada debe ser antes de las 12:00.';
+  if (aMinutos(salida) < MEDIODIA_MIN) return 'la salida debe ser desde las 12:00.';
   return null;
 }
 
@@ -146,40 +146,30 @@ export interface Ventanas {
   salida: { desde: string; hasta: string };
 }
 
-/** Franjas en las que cada marca se registra: la mañana es Entrada y la tarde, Salida. */
+/** Se puede timbrar a cualquier hora: las dos franjas son el día entero. Se siguen enviando porque la app las espera. */
 export function ventanasDe(): Ventanas {
-  return { entrada: { desde: '00:00', hasta: '11:59' }, salida: { desde: '12:00', hasta: '23:59' } };
+  return { entrada: { desde: '00:00', hasta: '23:59' }, salida: { desde: '00:00', hasta: '23:59' } };
 }
 
+export type ResultadoMarca =
+  | { ok: true; tipo: TipoMarca }
+  | { ok: false; motivo: 'YA_REGISTRADA'; mensaje: string };
+
 /**
- * Marca de quien NO está obligado a timbrar: sin ventana ni horario que la limite. La primera del día es la Entrada y la segunda la Salida;
- * no hay más de una de cada tipo por día.
+ * La primera marca del día es la Entrada y la segunda la Salida, a cualquier hora y también en un día libre; no hay una tercera.
+ * Si fue a tiempo, antes o tarde se evalúa aparte.
  */
-export function resolverMarcaVoluntaria(ya: { entrada: boolean; salida: boolean }): ResultadoMarca {
+export function resolverMarca(ya: { entrada: boolean; salida: boolean }): ResultadoMarca {
   if (!ya.entrada) return { ok: true, tipo: 'ENTRADA' };
   if (!ya.salida) return { ok: true, tipo: 'SALIDA' };
   return { ok: false, motivo: 'YA_REGISTRADA', mensaje: 'Ya registraste tu entrada y tu salida de hoy.' };
 }
 
-export type ResultadoMarca =
-  | { ok: true; tipo: TipoMarca }
-  | { ok: false; motivo: 'DIA_LIBRE' | 'YA_REGISTRADA'; mensaje: string };
-
-/**
- * Decide si una marca es Entrada o Salida por la hora: de 00:00 a 11:59 es Entrada y de 12:00 a 23:59 es Salida. Se puede timbrar a
- * cualquier hora de un día de trabajo; la puntualidad se evalúa aparte. Nunca hay más de una marca de cada tipo por día.
- */
-export function resolverMarca(dia: DiaHorario, minutoActual: number, ya: { entrada: boolean; salida: boolean }): ResultadoMarca {
-  if (!dia.trabaja) return { ok: false, motivo: 'DIA_LIBRE', mensaje: 'Hoy no es un día de trabajo en tu horario, así que no se puede timbrar.' };
-  const tipo: TipoMarca = minutoActual < MEDIODIA_MIN ? 'ENTRADA' : 'SALIDA';
-  if (tipo === 'ENTRADA' ? ya.entrada : ya.salida) {
-    return {
-      ok: false,
-      motivo: 'YA_REGISTRADA',
-      mensaje: tipo === 'ENTRADA' ? 'Ya registraste tu entrada de hoy. La salida se marca desde las 12:00.' : 'Ya registraste tu salida de hoy.',
-    };
-  }
-  return { ok: true, tipo };
+/** Aviso al marcar la entrada antes de la hora (pasada la tolerancia). La marca se registra igual y el tiempo cuenta desde la hora real. */
+export function avisoEntradaTemprana(dia: DiaHorario, minutoMarca: number, toleranciaMin: number): string | null {
+  const hora = aMinutos(dia.entrada);
+  if (!dia.trabaja || minutoMarca >= hora - toleranciaMin) return null;
+  return `Timbraste antes de tu hora de entrada (${dia.entrada}): ${hora - minutoMarca} min antes.`;
 }
 
 /** Cómo quedó una marca frente a la hora del horario, con los minutos de gracia hacia los dos lados. */

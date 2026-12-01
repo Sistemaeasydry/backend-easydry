@@ -12,7 +12,7 @@ import {
   resolverMarca,
   puntualidadDe,
   problemaDeMediodia,
-  resolverMarcaVoluntaria,
+  avisoEntradaTemprana,
   sumarDias,
   validarAjuste,
   validarSemana,
@@ -38,12 +38,6 @@ describe('horario por defecto y validaciones', () => {
     expect(horarioPorDefectoDe('2026-11-23')).toBe(HORARIO_POR_DEFECTO); // hoy ya es 08:00 a 17:00
     expect(horarioPorDefectoDe('2026-10-31')).toBe(HORARIO_POR_DEFECTO_ANTERIOR);
     expect(HORARIO_POR_DEFECTO_ANTERIOR.every((d) => d.entrada === '08:00' && d.salida === '15:00')).toBe(true);
-  });
-
-  it('quien no está obligado a timbrar marca sin ventana: la primera es Entrada, la segunda Salida y no hay una tercera', () => {
-    expect(resolverMarcaVoluntaria(NADA)).toEqual({ ok: true, tipo: 'ENTRADA' });
-    expect(resolverMarcaVoluntaria({ entrada: true, salida: false })).toEqual({ ok: true, tipo: 'SALIDA' });
-    expect(resolverMarcaVoluntaria({ entrada: true, salida: true })).toMatchObject({ ok: false, motivo: 'YA_REGISTRADA' });
   });
 
   it('un día sin marcas de quien no está obligado sale «No obligatorio»; con marcas, solo se indica si entró antes del horario', () => {
@@ -95,20 +89,19 @@ describe('fechas y versiones', () => {
   });
 });
 
-describe('resolverMarca: entrada en la mañana y salida en la tarde', () => {
-  it('de 00:00 a 11:59 es entrada y de 12:00 a 23:59 es salida, a cualquier hora', () => {
-    for (const hora of ['00:00', '05:00', '08:10', '11:59']) expect(resolverMarca(DIA, h(hora), NADA)).toEqual({ ok: true, tipo: 'ENTRADA' });
-    for (const hora of ['12:00', '15:00', '20:30', '23:59']) expect(resolverMarca(DIA, h(hora), NADA)).toEqual({ ok: true, tipo: 'SALIDA' });
-    expect(ventanasDe()).toEqual({ entrada: { desde: '00:00', hasta: '11:59' }, salida: { desde: '12:00', hasta: '23:59' } });
+describe('resolverMarca: la primera marca es la entrada y la segunda la salida', () => {
+  it('no depende de la hora ni del día: primero entrada, después salida y no hay una tercera', () => {
+    expect(resolverMarca(NADA)).toEqual({ ok: true, tipo: 'ENTRADA' });
+    expect(resolverMarca({ entrada: true, salida: false })).toEqual({ ok: true, tipo: 'SALIDA' });
+    expect(resolverMarca({ entrada: true, salida: true })).toEqual({ ok: false, motivo: 'YA_REGISTRADA', mensaje: 'Ya registraste tu entrada y tu salida de hoy.' });
+    expect(ventanasDe()).toEqual({ entrada: { desde: '00:00', hasta: '23:59' }, salida: { desde: '00:00', hasta: '23:59' } });
   });
 
-  it('un día libre no se puede timbrar', () => {
-    expect(resolverMarca({ ...DIA, trabaja: false }, h('08:00'), NADA)).toMatchObject({ ok: false, motivo: 'DIA_LIBRE' });
-  });
-
-  it('una sola entrada y una sola salida por día', () => {
-    expect(resolverMarca(DIA, h('10:00'), { entrada: true, salida: false })).toMatchObject({ ok: false, motivo: 'YA_REGISTRADA', mensaje: expect.stringContaining('desde las 12:00') });
-    expect(resolverMarca(DIA, h('15:05'), { entrada: true, salida: true })).toMatchObject({ ok: false, motivo: 'YA_REGISTRADA', mensaje: 'Ya registraste tu salida de hoy.' });
+  it('avisa de la entrada antes de hora solo pasada la tolerancia, y nunca en un día libre', () => {
+    expect(avisoEntradaTemprana(DIA, h('06:30'), 10)).toBe('Timbraste antes de tu hora de entrada (08:00): 90 min antes.');
+    expect(avisoEntradaTemprana(DIA, h('07:49'), 10)).toContain('11 min antes');
+    for (const hora of ['07:50', '08:00', '09:00']) expect(avisoEntradaTemprana(DIA, h(hora), 10)).toBeNull();
+    expect(avisoEntradaTemprana({ ...DIA, trabaja: false }, h('06:00'), 10)).toBeNull();
   });
 
   it('los 10 minutos de gracia: con 08:00, a las 08:10 está a tiempo y a las 08:11 atrasado; igual antes y en la salida', () => {
