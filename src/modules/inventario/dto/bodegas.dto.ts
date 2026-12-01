@@ -109,6 +109,24 @@ export class ToggleActivaBodegaDto {
   id: string;
 }
 
+export class PersonalBodegaDto {
+  @ApiProperty({ example: 'uuid-bodega' })
+  @IsString()
+  @IsNotEmpty({ message: 'El ID de la bodega es obligatorio' })
+  bodegaId: string;
+}
+
+export class AsignarPersonalBodegaDto extends PersonalBodegaDto {
+  @ApiProperty({ example: 'uuid-usuario', description: 'Coordinador o asistente de bodega' })
+  @IsString()
+  @IsNotEmpty({ message: 'El usuario es obligatorio' })
+  usuarioId: string;
+
+  @ApiProperty({ enum: ['ASIGNAR', 'QUITAR'] })
+  @IsIn(['ASIGNAR', 'QUITAR'], { message: 'La acción debe ser ASIGNAR o QUITAR' })
+  accion: 'ASIGNAR' | 'QUITAR';
+}
+
 export class DeleteBodegaDto {
   @ApiProperty({ example: 'uuid-bodega' })
   @IsString()

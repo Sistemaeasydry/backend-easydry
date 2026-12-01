@@ -171,7 +171,9 @@ describe('Agencias: alcance por rol (base real)', () => {
     });
 
     it('no asigna líder sin la casilla ni a alguien de otra región', async () => {
-      await expect(service.updateAgencia({ id: a1.id, liderOperadorId: ids.ana } as any, actores.supR1)).rejects.toThrow(/líder/);
+      // El Supervisor del seed ya trae la casilla: aquí se le quita para probar el caso «sin la casilla».
+      const sinCasilla = { ...actores.supR1, roleDetails: { ...actores.supR1.roleDetails, capacidades: actores.supR1.roleDetails.capacidades.filter((c: string) => c !== 'agencias.lideres.asignar') } };
+      await expect(service.updateAgencia({ id: a1.id, liderOperadorId: ids.ana } as any, sinCasilla)).rejects.toThrow(/líder/);
       await expect(service.updateAgencia({ id: a1.id, liderOperadorId: ids.sinSede } as any, coordinador('supR1'))).rejects.toThrow(/zona/);
       await expect(service.updateAgencia({ id: a3.id, liderOperadorId: ids.ana } as any, coordinador('supR1'))).rejects.toThrow(/alcance/);
     });

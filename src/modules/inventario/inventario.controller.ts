@@ -18,7 +18,7 @@ import { CreateTipoProductoDto, UpdateTipoProductoDto, ListTiposProductoDto } fr
 import { CreatePresentacionDto, UpdatePresentacionDto, ListPresentacionesDto } from './dto/presentaciones.dto.js';
 import { ListTiposMovimientoDto, ListMotivosDto, CreateMotivoDto, UpdateMotivoDto } from './dto/movimiento-catalogo.dto.js';
 import { RegistrarMovimientoOperativoDto, ListMovimientosGlobalesDto, ListStockBajoDto } from './dto/movimiento-operacion.dto.js';
-import { CreateBodegaDto, UpdateBodegaDto, ToggleActivaBodegaDto, DeleteBodegaDto } from './dto/bodegas.dto.js';
+import { CreateBodegaDto, UpdateBodegaDto, ToggleActivaBodegaDto, DeleteBodegaDto, PersonalBodegaDto, AsignarPersonalBodegaDto } from './dto/bodegas.dto.js';
 
 import { Permiso } from '../../common/permisos/permisos.decorators.js';
 @ApiTags('Inventario & Bodega (100% POST)')
@@ -226,6 +226,22 @@ export class InventarioController {
   @ApiOperation({ summary: 'Actualizar bodega (nombre, código, región, ciudad, etc.)' })
   async actualizarBodega(@Body() dto: UpdateBodegaDto) {
     return this.inventarioService.actualizarBodega(dto);
+  }
+
+  @Permiso('inventario.bodegas.gestionar')
+  @Post('bodegas/personal')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Coordinadores y asistentes de una bodega (la central incluida) y a quién se puede agregar' })
+  async personalBodega(@Body() dto: PersonalBodegaDto) {
+    return this.inventarioService.personalBodega(dto.bodegaId);
+  }
+
+  @Permiso('inventario.bodegas.gestionar')
+  @Post('bodegas/asignar-personal')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Agregar o quitar a un coordinador o asistente de una bodega' })
+  async asignarPersonalBodega(@Body() dto: AsignarPersonalBodegaDto) {
+    return this.inventarioService.asignarPersonalBodega(dto);
   }
 
   @Permiso('inventario.bodegas.estado')

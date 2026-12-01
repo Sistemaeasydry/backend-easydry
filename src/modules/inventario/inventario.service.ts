@@ -1,4 +1,5 @@
-import { FUNCION, rolConFuncion, tieneAlgunaFuncion, tieneFuncion } from '../../common/permisos/funciones.js';
+import { FUNCION, funcionesDeRol, rolConFuncion, tieneAlgunaFuncion, tieneFuncion } from '../../common/permisos/funciones.js';
+import { USUARIO_PREFIJO } from '../auth/jwt.strategy.js';
 import {
   Injectable,
   Logger,
@@ -1576,7 +1577,7 @@ export class InventarioService {
         if (count === 0) {
           await this.prisma.$executeRawUnsafe(
             `INSERT INTO "bodegas" ("id", "codigo", "nombre", "ciudad", "regionId", "tipo", "esCentral", "activa", "porcentajeAlerta", "createdAt", "updatedAt")
-             VALUES ($1, $2, $3, $4, NULL, 'CENTRAL'::"TipoBodega", true, true, $5, NOW(), NOW())
+             VALUES ($1, $2, $3, $4, (SELECT "id" FROM "Region" WHERE "codigo" = 'REG-SIERRA' OR "nombre" ILIKE 'sierra' ORDER BY "codigo" LIMIT 1), 'CENTRAL'::"TipoBodega", true, true, $5, NOW(), NOW())
              ON CONFLICT ("codigo") DO NOTHING`,
             'bod_central',
             'BOD-CENTRAL',
@@ -1673,6 +1674,67 @@ export class InventarioService {
     }));
   }
 
+  /** Personas de una bodega: coordinadores y asistentes asignados, y a quién se puede agregar. */
+  async personalBodega(bodegaId: string) {
+    const bodega = await this.prisma.bodega.findUnique({ where: { id: bodegaId }, select: { id: true, nombre: true, tipo: true } });
+    if (!bodega) throw new NotFoundException(`Bodega con ID "${bodegaId}" no encontrada`);
+    const personas = await this.prisma.user.findMany({
+      where: { estado: 1, role: rolConFuncion(FUNCION.COORD_BODEGA, FUNCION.ASISTENTE_BODEGA) },
+      select: { id: true, name: true, lastname: true, bodegaId: true, bodega: { select: { nombre: true } }, role: { select: { namerol: true, capacidades: true } } },
+      orderBy: [{ lastname: 'asc' }, { name: 'asc' }],
+      take: 500,
+    });
+    const filas = personas.map((p) => ({
+      id: p.id,
+      nombre: apellidosNombres(p),
+      rol: p.role?.namerol ?? '',
+      esCoordinador: funcionesDeRol(p.role?.capacidades, p.role?.namerol).has(FUNCION.COORD_BODEGA),
+      bodegaId: p.bodegaId,
+      bodegaNombre: p.bodega?.nombre ?? null,
+    }));
+    const aquiMismo = (p: { bodegaId: string | null }) => p.bodegaId === bodegaId;
+    return {
+      bodegaId,
+      coordinadores: filas.filter((p) => p.esCoordinador && aquiMismo(p)),
+      asistentes: filas.filter((p) => !p.esCoordinador && aquiMismo(p)),
+      candidatosCoordinador: filas.filter((p) => p.esCoordinador && !aquiMismo(p)),
+      candidatosAsistente: filas.filter((p) => !p.esCoordinador && !aquiMismo(p)),
+    };
+  }
+
+  /**
+   * Agrega o quita a un coordinador o asistente de una bodega, la central incluida. El coordinador puede quedar sin bodega; el asistente
+   * siempre pertenece a una, así que se «quita» pasándolo a otra bodega.
+   */
+  async asignarPersonalBodega(dto: { bodegaId: string; usuarioId: string; accion: 'ASIGNAR' | 'QUITAR' }) {
+    const [bodega, usuario] = await Promise.all([
+      this.prisma.bodega.findUnique({ where: { id: dto.bodegaId }, select: { id: true, nombre: true, regionId: true, activa: true } }),
+      this.prisma.user.findUnique({ where: { id: dto.usuarioId }, select: { id: true, estado: true, bodegaId: true, role: { select: { namerol: true, capacidades: true } } } }),
+    ]);
+    if (!bodega) throw new NotFoundException(`Bodega con ID "${dto.bodegaId}" no encontrada`);
+    if (!usuario) throw new NotFoundException(`Usuario con ID "${dto.usuarioId}" no encontrado`);
+    const funciones = funcionesDeRol(usuario.role?.capacidades, usuario.role?.namerol);
+    const esCoord = funciones.has(FUNCION.COORD_BODEGA);
+    if (!esCoord && !funciones.has(FUNCION.ASISTENTE_BODEGA)) {
+      throw new BadRequestException('Solo se asignan coordinadores y asistentes de bodega.');
+    }
+    if (dto.accion === 'QUITAR') {
+      if (usuario.bodegaId !== bodega.id) throw new BadRequestException('Esa persona no está en esta bodega.');
+      if (!esCoord) throw new BadRequestException('Un asistente siempre pertenece a una bodega: asígnalo a otra para sacarlo de esta.');
+      await this.prisma.user.update({ where: { id: usuario.id }, data: { bodegaId: null } });
+    } else {
+      if (usuario.estado !== 1) throw new BadRequestException('No se puede asignar un usuario inactivo.');
+      if (!bodega.activa) throw new BadRequestException('La bodega está desactivada.');
+      // El asistente toma la región de su bodega (la central es de Sierra); el coordinador es nacional y no cambia de región.
+      await this.prisma.user.update({
+        where: { id: usuario.id },
+        data: esCoord ? { bodegaId: bodega.id } : { bodegaId: bodega.id, agenciaId: null, ...(bodega.regionId ? { regionId: bodega.regionId } : {}) },
+      });
+    }
+    await this.cache?.del(`${USUARIO_PREFIJO}${usuario.id}`);
+    return this.personalBodega(bodega.id);
+  }
+
   async crearBodega(dto: CreateBodegaDto) {
     await this.ensureBodegasTable();
 
@@ -1686,6 +1748,10 @@ export class InventarioService {
     }
 
     let regionFound: { id: string; nombre: string } | null = null;
+    if (tipo === 'CENTRAL') {
+      // La Bodega Central está en la región Sierra (despacha a todo el país, pero su personal y su stock son de Quito).
+      regionFound = await this.prisma.region.findFirst({ where: { OR: [{ codigo: 'REG-SIERRA' }, { nombre: { equals: 'Sierra', mode: 'insensitive' } }] }, select: { id: true, nombre: true } });
+    }
     if (tipo === 'REGIONAL') {
       if (!dto.regionId || !dto.regionId.trim()) {
         throw new BadRequestException('Las bodegas REGIONALES deben estar vinculadas a una región');
@@ -3001,12 +3067,16 @@ export class InventarioService {
       }
     }
 
+    // Desde la Bodega Central se despacha a todo el país, también su asistente (la central está en Sierra, pero no limita el destino).
+    const origenCentral = !!origenBodegaId && (await this.prisma.bodega.count({ where: { id: origenBodegaId, tipo: 'CENTRAL' } })) > 0;
+    const sinLimiteRegion = isCoord || isDirector || origenCentral;
+
     const regionUsuario =
       usuario.bodega?.regionId ||
       usuario.agencia?.regionId ||
       usuario.regionId ||
       null;
-    if (!isCoord && !isDirector && !regionUsuario) {
+    if (!sinLimiteRegion && !regionUsuario) {
       throw new ForbiddenException('Tu usuario no tiene una región definida: no puede despachar.');
     }
 
@@ -3028,7 +3098,7 @@ export class InventarioService {
         include: { region: true, agencia: true, role: true },
       });
       if (!pulidor) throw new NotFoundException(`Pulidor "${destinoPulidorId}" no encontrado`);
-      if (!isCoord && !isDirector && regionUsuario) {
+      if (!sinLimiteRegion && regionUsuario) {
         const regPulidor = pulidor.regionId || pulidor.agencia?.regionId;
         if (regPulidor && regPulidor !== regionUsuario) {
           throw new ForbiddenException('Solo puedes despachar a pulidores de tu región.');
@@ -3054,7 +3124,7 @@ export class InventarioService {
       if (origenBodegaId && bodRows[0].id === origenBodegaId) {
         throw new BadRequestException('No puedes despachar hacia la misma bodega de origen.');
       }
-      if (!isCoord && !isDirector && regionUsuario && bodRows[0].regionId && bodRows[0].regionId !== regionUsuario) {
+      if (!sinLimiteRegion && regionUsuario && bodRows[0].regionId && bodRows[0].regionId !== regionUsuario) {
         throw new ForbiddenException('Solo puedes despachar a bodegas de tu región.');
       }
       destinoBodegaId = bodRows[0].id;
@@ -3078,7 +3148,7 @@ export class InventarioService {
           if (origenBodegaId && maybeBod[0].id === origenBodegaId) {
             throw new BadRequestException('No puedes despachar hacia la misma bodega de origen.');
           }
-          if (!isCoord && !isDirector && regionUsuario && maybeBod[0].regionId && maybeBod[0].regionId !== regionUsuario) {
+          if (!sinLimiteRegion && regionUsuario && maybeBod[0].regionId && maybeBod[0].regionId !== regionUsuario) {
             throw new ForbiddenException('Solo puedes despachar a bodegas de tu región.');
           }
           destinoBodegaId = maybeBod[0].id;
@@ -3102,7 +3172,7 @@ export class InventarioService {
         if (origenAgenciaId && agencia.id === origenAgenciaId) {
           throw new BadRequestException('No puedes despachar hacia tu misma sucursal.');
         }
-        if (!isCoord && !isDirector && regionUsuario && agencia.regionId && agencia.regionId !== regionUsuario) {
+        if (!sinLimiteRegion && regionUsuario && agencia.regionId && agencia.regionId !== regionUsuario) {
           throw new ForbiddenException('Solo puedes despachar a sucursales de tu región.');
         }
         destinoAgenciaId = agencia.id;
@@ -4457,7 +4527,7 @@ export class InventarioService {
     } else if (a.tipo === 'REGION') {
       const [agencias, bodegas] = await Promise.all([
         this.prisma.agencia.findMany({ where: { regionId: a.regionId }, select: { id: true } }),
-        this.prisma.bodega.findMany({ where: { regionId: a.regionId }, select: { id: true } }),
+        this.prisma.bodega.findMany({ where: { regionId: a.regionId, tipo: 'REGIONAL' }, select: { id: true } }),
       ]);
       const ag = agencias.map((x) => x.id);
       const bo = bodegas.map((x) => x.id);
@@ -5674,6 +5744,7 @@ export class InventarioService {
         ...centralRows.map((r) => String(r.id)),
         'BODEGA_CENTRAL',
         'bod_central',
+        ...(usuario?.bodegaId ? [String(usuario.bodegaId)] : []),
       ];
       return {
         mode: 'FILTER',
@@ -5688,6 +5759,10 @@ export class InventarioService {
     if (isAsistente) {
       const bodegaId = (usuario?.bodegaId || '').toString().trim();
       if (!bodegaId) return { mode: 'NONE' };
+      // Asistente de la Bodega Central: sus movimientos incluyen los antiguos, que quedaron sin ubicación o con la clave legacy.
+      if (usuario?.bodega?.tipo === 'CENTRAL' || usuario?.bodega?.esCentral) {
+        return { mode: 'FILTER', ubicacionIds: [bodegaId, 'BODEGA_CENTRAL', 'bod_central'], incluirSinUbicacion: true, responsableId: usuarioId };
+      }
       return { mode: 'FILTER', ubicacionIds: [bodegaId], incluirSinUbicacion: false, responsableId: usuarioId };
     }
 
@@ -5702,7 +5777,7 @@ export class InventarioService {
     if (alcance.tipo === 'REGION') {
       const [agencias, bodegas] = await Promise.all([
         this.prisma.agencia.findMany({ where: { regionId: alcance.regionId }, select: { id: true } }),
-        this.prisma.bodega.findMany({ where: { regionId: alcance.regionId }, select: { id: true } }),
+        this.prisma.bodega.findMany({ where: { regionId: alcance.regionId, tipo: 'REGIONAL' }, select: { id: true } }),
       ]);
       return { mode: 'FILTER', ubicacionIds: [...agencias.map((x) => x.id), ...bodegas.map((x) => x.id)], incluirSinUbicacion: false, responsableId: usuarioId };
     }

@@ -1853,7 +1853,7 @@ this.federados.count('servicioLavado', {
       : null;
     const regionId = this.regionDeAlcance(user, dto);
     const bodegaIds = regionId
-      ? (await this.prisma.bodega.findMany({ where: { regionId }, select: { id: true } })).map((b) => b.id)
+      ? (await this.prisma.bodega.findMany({ where: { regionId, tipo: 'REGIONAL' }, select: { id: true } })).map((b) => b.id)
       : [];
 
     const alertaWhere: any = { estado: { notIn: ['RESUELTO', 'DESPACHADO'] } };
@@ -1866,7 +1866,7 @@ this.federados.count('servicioLavado', {
         { destinoAgenciaId: { in: agenciaIds } },
         ...(bodegaIds.length ? [{ origenBodegaId: { in: bodegaIds } }, { destinoBodegaId: { in: bodegaIds } }] : []),
       ];
-      stockWhere = { ...stockWhere, OR: [{ agenciaId: { in: agenciaIds } }, ...(regionId ? [{ bodega: { regionId } }] : [])] };
+      stockWhere = { ...stockWhere, OR: [{ agenciaId: { in: agenciaIds } }, ...(regionId ? [{ bodega: { regionId, tipo: 'REGIONAL' } }] : [])] };
     }
     // Filtro por pulidor: acota a su kit (stock del pulidor y despachos a su nombre).
     if (dto.pulidorId) {

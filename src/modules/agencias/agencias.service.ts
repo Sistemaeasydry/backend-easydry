@@ -2662,11 +2662,11 @@ export class AgenciasService {
         bodegaIdToSet = user.bodegaId;
       }
       if (!bodegaIdToSet) {
-        throw new BadRequestException('El Asistente de Bodega debe estar asignado a una bodega regional (bodegaId).');
+        throw new BadRequestException('El Asistente de Bodega debe estar asignado a una bodega (bodegaId).');
       }
       const bod = await this.prisma.bodega.findUnique({ where: { id: bodegaIdToSet } });
-      if (!bod || bod.tipo === 'CENTRAL' || bod.esCentral) {
-        throw new BadRequestException('El Asistente de Bodega solo puede asignarse a bodegas de tipo REGIONAL.');
+      if (!bod) {
+        throw new BadRequestException('La bodega asignada al asistente no existe.');
       }
       regionIdToSet = bod.regionId || regionIdToSet || user.regionId;
     } else if (fnRolUpdate.has(FUNCION.BACKUP)) {
@@ -3020,11 +3020,11 @@ export class AgenciasService {
     } else if (fnRolCreate.has(FUNCION.ASISTENTE_BODEGA)) {
       agenciaIdToSet = null;
       if (!bodegaIdToSet) {
-        throw new BadRequestException('El Asistente de Bodega debe estar asignado a una bodega regional (bodegaId).');
+        throw new BadRequestException('El Asistente de Bodega debe estar asignado a una bodega (bodegaId).');
       }
       const bod = await this.prisma.bodega.findUnique({ where: { id: bodegaIdToSet } });
-      if (!bod || bod.tipo === 'CENTRAL' || bod.esCentral) {
-        throw new BadRequestException('El Asistente de Bodega solo puede asignarse a bodegas de tipo REGIONAL.');
+      if (!bod) {
+        throw new BadRequestException('La bodega asignada al asistente no existe.');
       }
       regionIdToSet = bod.regionId || regionIdToSet;
       if (!regionIdToSet) {
