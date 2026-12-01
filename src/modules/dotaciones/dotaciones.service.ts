@@ -22,6 +22,8 @@ import {
   type ModoEntrega,
 } from './dotaciones.reglas.js';
 import type {
+  AnularEntregaDto,
+  CambiarFechaEntregaDto,
   CrearEntregasDto,
   EstadoPlanDto,
   GuardarCategoriaDto,
@@ -39,6 +41,11 @@ const nombreDe = (u: { name: string; lastname: string }) => apellidosNombres(u);
 const dia = (d: Date) => d.toISOString().slice(0, 10);
 /** Un nombre eliminado queda libre para volver a usarse; en el historial se ve marcado como eliminado. */
 const nombreEliminado = (nombre: string, id: string) => `${nombre} (eliminado ${id.slice(0, 4)})`;
+
+const ESTADOS_CERRADOS = ['ENTREGADA', 'OMITIDA', 'ANULADA'];
+const textoCruceConAgencia = (fecha: string) => `está incluida en la entrega a su agencia pendiente para el ${fecha}`;
+const textoCruceConPersonas = (nombres: string[]) =>
+  `hay entregas individuales pendientes: ${nombres.slice(0, 3).join(', ')}${nombres.length > 3 ? ` y ${nombres.length - 3} más` : ''}`;
 
 const INCLUIR_PLAN = { items: { include: { producto: { select: { nombre: true } } } } } satisfies Prisma.PlanDotacionInclude;
 
@@ -117,7 +124,7 @@ export class DotacionesService {
     });
     return productos.map((p) => ({
       id: p.id, nombre: p.nombre, categoriaId: p.categoriaId, categoria: p.categoria.nombre, stock: p.stock, activo: p.activo,
-      usaTallas: p.usaTallas, tallas: p.tallas.map((t) => ({ nombre: t.nombre, stock: t.stock })),
+      usaTallas: p.usaTallas, tallas: p.tallas.map((t) => ({ id: t.id, nombre: t.nombre, stock: t.stock })),
     }));
   }
 
@@ -166,13 +173,29 @@ export class DotacionesService {
       throw new BadRequestException(`Reparte entre las tallas las ${producto.stock} unidades que hay en stock.`);
     }
     const actuales = antes?.usaTallas ? antes.tallas : [];
+    // Cada talla que llega se reconoce por su id (así se puede renombrar sin perder su stock); las que llegan sin id, por su nombre.
+    const pedidas = nombres.map((nombre) => ({ nombre, id: enviadas.find((t) => t.nombre.trim().toLowerCase() === nombre.toLowerCase())?.id }));
+    const conId = new Set<string>();
+    for (const { id } of pedidas) {
+      if (!id) continue;
+      if (conId.has(id) || !actuales.some((a) => a.id === id)) throw new BadRequestException('Las tallas cambiaron mientras las editabas: vuelve a abrir el producto.');
+      conId.add(id);
+    }
+    const filas = pedidas.map(({ nombre, id }) => ({
+      nombre,
+      previa: id ? actuales.find((a) => a.id === id) : actuales.find((a) => !conId.has(a.id) && a.nombre.toLowerCase() === nombre.toLowerCase()),
+    }));
+    const conservadas = new Set(filas.map((f) => f.previa?.id));
     for (const t of actuales) {
-      if (nombres.some((n) => n.toLowerCase() === t.nombre.toLowerCase())) continue;
+      if (conservadas.has(t.id)) continue;
       if (t.stock > 0) throw new BadRequestException(`No se puede quitar la talla «${t.nombre}»: todavía tiene ${t.stock} en stock.`);
       await tx.tallaDotacion.delete({ where: { id: t.id } });
     }
-    for (const [orden, nombre] of nombres.entries()) {
-      const previa = actuales.find((t) => t.nombre.toLowerCase() === nombre.toLowerCase());
+    // Primero se apartan los nombres que cambian, para que intercambiar dos tallas no choque con el nombre único.
+    for (const f of filas) {
+      if (f.previa && f.previa.nombre !== f.nombre) await tx.tallaDotacion.update({ where: { id: f.previa.id }, data: { nombre: `~${f.previa.id}` } });
+    }
+    for (const [orden, { nombre, previa }] of filas.entries()) {
       if (previa) await tx.tallaDotacion.update({ where: { id: previa.id }, data: { nombre, orden } });
       else await tx.tallaDotacion.create({ data: { productoId: producto.id, nombre, orden, stock: activando ? (reparto.get(nombre.toLowerCase()) ?? 0) : 0 } });
     }
@@ -264,13 +287,20 @@ export class DotacionesService {
       .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
   }
 
+  /** Por qué alguien no puede hacer entregas (no existe, está inactivo o perdió el permiso); null si puede. */
+  private async motivoCoordinadorInvalido(id: string, db: Prisma.TransactionClient = this.prisma): Promise<string | null> {
+    const c = await db.user.findUnique({ where: { id }, select: { estado: true, role: { select: { namerol: true, capacidades: true } } } });
+    if (!c || c.estado !== 1) return 'El coordinador elegido no existe o está inactivo.';
+    if (c.role.namerol !== 'SUPER_ADMIN' && !c.role.capacidades.includes('dotaciones.entregar')) {
+      return 'El coordinador elegido no tiene permiso para registrar entregas de dotación.';
+    }
+    return null;
+  }
+
   /** Quien va a entregar debe existir, estar activo y poder registrar entregas. */
   private async exigirCoordinadorValido(id: string) {
-    const c = await this.prisma.user.findUnique({ where: { id }, select: { estado: true, role: { select: { namerol: true, capacidades: true } } } });
-    if (!c || c.estado !== 1) throw new BadRequestException('El coordinador elegido no existe o está inactivo.');
-    if (c.role.namerol !== 'SUPER_ADMIN' && !c.role.capacidades.includes('dotaciones.entregar')) {
-      throw new BadRequestException('El coordinador elegido no tiene permiso para registrar entregas de dotación.');
-    }
+    const motivo = await this.motivoCoordinadorInvalido(id);
+    if (motivo) throw new BadRequestException(motivo);
   }
 
   async guardarPlan(dto: GuardarPlanDto, user: any) {
@@ -302,8 +332,9 @@ export class DotacionesService {
   }
 
   async estadoPlan(dto: EstadoPlanDto) {
-    const existe = await this.prisma.planDotacion.findUnique({ where: { id: dto.id } });
+    const existe = await this.prisma.planDotacion.findUnique({ where: { id: dto.id }, include: { _count: { select: { items: true } } } });
     if (!existe || existe.eliminadoEn) throw new NotFoundException('El plan no existe.');
+    if (dto.activo && !existe._count.items) throw new BadRequestException('El plan no tiene productos: edítalo y agrega al menos uno para activarlo.');
     await this.prisma.planDotacion.update({ where: { id: dto.id }, data: { activo: dto.activo } });
     return { id: dto.id, activo: dto.activo };
   }
@@ -365,6 +396,7 @@ export class DotacionesService {
     const plan = await this.prisma.planDotacion.findUnique({ where: { id: planId }, include: { items: true } });
     if (!plan) throw new NotFoundException('El plan no existe.');
     if (!plan.activo) throw new BadRequestException('El plan está desactivado.');
+    if (!plan.items.length) throw new BadRequestException('El plan no tiene productos: edítalo antes de crear entregas.');
     return plan;
   }
 
@@ -374,7 +406,7 @@ export class DotacionesService {
     const personas = await this.personasConDotacion();
     const previas = await this.prisma.entregaDotacion.findMany({
       where: { planId, estado: { in: ['PENDIENTE', 'ENTREGADA'] } },
-      select: { claveDestino: true, estado: true, fechaProgramada: true, entregadaEn: true },
+      select: { claveDestino: true, estado: true, fechaProgramada: true, entregadaEn: true, personaId: true, agenciaId: true },
       orderBy: { fechaProgramada: 'asc' },
     });
     const pendiente = new Map<string, string>();
@@ -383,17 +415,31 @@ export class DotacionesService {
       if (e.estado === 'PENDIENTE') pendiente.set(e.claveDestino, dia(e.fechaProgramada));
       else if (e.entregadaEn) ultima.set(e.claveDestino, fechaEnEcuador(e.entregadaEn).dia);
     }
+    const pendientes = previas.filter((e) => e.estado === 'PENDIENTE');
+    const porPersona = new Map(personas.map((p) => [p.id, p]));
+    /** Una persona no puede tener a la vez una entrega suya y estar en la de su agencia. */
+    const cruce = (d: { personaId: string | null; agenciaId: string | null }): string | null => {
+      if (d.personaId) {
+        const deAgencia = pendientes.find((e) => !e.personaId && e.agenciaId && e.agenciaId === d.agenciaId);
+        return deAgencia ? textoCruceConAgencia(dia(deAgencia.fechaProgramada)) : null;
+      }
+      const nombres = pendientes
+        .map((e) => (e.personaId ? porPersona.get(e.personaId) : undefined))
+        .filter((p) => !!p && p.agenciaId === d.agenciaId)
+        .map((p) => nombreDe(p!));
+      return nombres.length ? textoCruceConPersonas(nombres) : null;
+    };
     const presentar = (modo: ModoEntrega) =>
       this.destinosDelPlan(plan, modo, personas)
         .map((d) => ({
           id: d.id, nombre: d.nombre, rol: d.rol, agencia: d.agenciaNombre, personas: d.personas,
-          pendiente: pendiente.get(d.clave) ?? null, ultimaEntrega: ultima.get(d.clave) ?? null,
+          pendiente: pendiente.get(d.clave) ?? null, cruce: cruce(d), ultimaEntrega: ultima.get(d.clave) ?? null,
         }))
         .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
     return { personas: presentar('PERSONAS'), agencias: presentar('AGENCIA') };
   }
 
-  /** Crea una entrega por destino elegido. Quien ya tiene una pendiente de ese plan no recibe otra. */
+  /** Crea una entrega por destino elegido. No se crea a quien ya tiene una pendiente de ese plan, suya o dentro de la de su agencia. */
   async crearEntregas(dto: CrearEntregasDto) {
     if (dto.fecha < fechaEnEcuador(new Date()).dia) throw new BadRequestException('La fecha de la entrega debe ser hoy o futura.');
     const plan = await this.planActivo(dto.planId);
@@ -407,12 +453,13 @@ export class DotacionesService {
     const resultado = await this.prisma.$transaction(
       async (tx) => {
         let creadas = 0;
-        const yaPendientes: string[] = [];
+        const noCreadas: Array<{ nombre: string; motivo: string }> = [];
         for (const d of elegidos) {
-          if (await this.crearEntrega(tx, plan, d, dto.fecha, dto.coordinadorId)) creadas++;
-          else yaPendientes.push(d.nombre);
+          const motivo = await this.crearEntrega(tx, plan, d, dto.fecha, dto.coordinadorId);
+          if (motivo) noCreadas.push({ nombre: d.nombre, motivo });
+          else creadas++;
         }
-        return { creadas, yaPendientes };
+        return { creadas, noCreadas };
       },
       { timeout: 60_000 },
     );
@@ -423,20 +470,43 @@ export class DotacionesService {
     return resultado;
   }
 
-  /** Inserta la entrega si ese destino no tiene ya una pendiente del plan ni una en esa fecha. */
+  /** Por qué ese destino ya está cubierto por otra entrega pendiente del plan (suya o de su agencia); null si no hay cruce. */
+  private async cruceDeModos(
+    tx: Prisma.TransactionClient,
+    planId: string,
+    destino: { personaId: string | null; agenciaId: string | null },
+  ): Promise<string | null> {
+    if (!destino.agenciaId) return null;
+    if (destino.personaId) {
+      const deAgencia = await tx.entregaDotacion.findFirst({
+        where: { planId, estado: 'PENDIENTE', personaId: null, agenciaId: destino.agenciaId },
+        select: { fechaProgramada: true },
+      });
+      return deAgencia ? textoCruceConAgencia(dia(deAgencia.fechaProgramada)) : null;
+    }
+    const individuales = await tx.entregaDotacion.findMany({
+      where: { planId, estado: 'PENDIENTE', persona: { agenciaId: destino.agenciaId } },
+      select: { persona: { select: { name: true, lastname: true } } },
+    });
+    return individuales.length ? textoCruceConPersonas(individuales.map((e) => nombreDe(e.persona!))) : null;
+  }
+
+  /** Inserta la entrega, salvo que ese destino ya esté cubierto. Devuelve por qué no se creó, o null si se creó. */
   private async crearEntrega(
     tx: Prisma.TransactionClient,
     plan: { id: string; items: Array<{ productoId: string; cantidad: number }> },
     destino: ReturnType<DotacionesService['destinosDelPlan']>[number],
     fecha: string,
     coordinadorId: string | null,
-  ): Promise<boolean> {
+  ): Promise<string | null> {
     const fechaProgramada = diaComoFecha(fecha);
     const ya = await tx.entregaDotacion.findFirst({
       where: { planId: plan.id, claveDestino: destino.clave, OR: [{ estado: 'PENDIENTE' }, { fechaProgramada }] },
-      select: { id: true },
+      select: { estado: true, fechaProgramada: true },
     });
-    if (ya) return false;
+    if (ya) return ya.estado === 'PENDIENTE' ? `ya tiene una pendiente para el ${dia(ya.fechaProgramada)}` : `ya tiene una entrega en la fecha ${fecha}`;
+    const cruce = await this.cruceDeModos(tx, plan.id, destino);
+    if (cruce) return cruce;
     await tx.entregaDotacion.create({
       data: {
         planId: plan.id, personaId: destino.personaId, claveDestino: destino.clave, fechaProgramada, coordinadorId,
@@ -445,26 +515,34 @@ export class DotacionesService {
         items: { create: plan.items.map((i) => ({ productoId: i.productoId, cantidadPlan: i.cantidad * destino.personas })) },
       },
     });
-    return true;
+    return null;
   }
 
   /**
-   * En un plan fijo activo, programa la siguiente entrega al mismo destino y coordinador contando desde `desde` (el día en que se cerró la
-   * anterior). No programa nada si el destino ya no entra en el plan (persona inactiva o que cambió de rol o agencia).
+   * En un plan fijo, programa la siguiente entrega al mismo destino contando desde `desde`. Si no se puede (plan desactivado, o el destino
+   * ya no entra en él) lo explica en `aviso`. Si quien entregaba ya no puede hacerlo, la siguiente queda sin asignar y también se avisa.
    */
   private async programarSiguiente(
     tx: Prisma.TransactionClient,
     entrega: { planId: string; personaId: string | null; agenciaId: string | null; coordinadorId: string | null },
     desde: string,
-  ): Promise<string | null> {
+  ): Promise<{ siguienteFecha: string | null; aviso: string | null }> {
+    const sinSiguiente = (motivo: string) => ({ siguienteFecha: null, aviso: `No se programó la siguiente entrega: ${motivo}.` });
     const plan = await tx.planDotacion.findUnique({ where: { id: entrega.planId }, include: { items: true } });
-    if (!plan?.activo || !plan.items.length) return null;
-    const fecha = siguienteEntrega(plan, desde);
-    if (!fecha) return null;
+    const calculada = plan ? siguienteEntrega(plan, desde) : null;
+    if (!plan || !calculada) return { siguienteFecha: null, aviso: null };
+    if (!plan.activo) return sinSiguiente('el plan está desactivado');
+    if (!plan.items.length) return sinSiguiente('el plan no tiene productos');
     const id = entrega.personaId ?? entrega.agenciaId;
     const destino = this.destinosDelPlan(plan, entrega.personaId ? 'PERSONAS' : 'AGENCIA', await this.personasConDotacion(tx)).find((d) => d.id === id);
-    if (!destino) return null;
-    return (await this.crearEntrega(tx, plan, destino, fecha, entrega.coordinadorId)) ? fecha : null;
+    if (!destino) return sinSiguiente(entrega.personaId ? 'la persona ya no entra en el plan' : 'la agencia ya no tiene personal que entre en el plan');
+    // Contando desde una fecha vieja podría caer en el pasado: nunca se programa antes de hoy.
+    const hoy = fechaEnEcuador(new Date()).dia;
+    const fecha = calculada < hoy ? hoy : calculada;
+    const asignable = !!entrega.coordinadorId && !(await this.motivoCoordinadorInvalido(entrega.coordinadorId, tx));
+    const motivo = await this.crearEntrega(tx, plan, destino, fecha, asignable ? entrega.coordinadorId : null);
+    if (motivo) return sinSiguiente(`${destino.nombre} ${motivo}`);
+    return { siguienteFecha: fecha, aviso: asignable ? null : `La siguiente entrega (${fecha}) quedó sin asignar: elige quién la hará.` };
   }
 
   async reasignarEntrega(dto: ReasignarEntregaDto) {
@@ -477,6 +555,51 @@ export class DotacionesService {
       await this.avisarCoordinador(dto.coordinadorId, 'Te asignaron una entrega de dotación', `${entrega.plan.nombre}: para el ${dia(entrega.fechaProgramada)}.`);
     }
     return { id: dto.entregaId, coordinadorId: dto.coordinadorId };
+  }
+
+  /** Cambia el día de una entrega que aún no se hace. */
+  async cambiarFecha(dto: CambiarFechaEntregaDto) {
+    if (dto.fecha < fechaEnEcuador(new Date()).dia) throw new BadRequestException('La fecha de la entrega debe ser hoy o futura.');
+    const entrega = await this.prisma.entregaDotacion.findUnique({ where: { id: dto.entregaId }, include: { plan: { select: { nombre: true } } } });
+    if (!entrega) throw new NotFoundException('La entrega no existe.');
+    if (entrega.estado !== 'PENDIENTE') throw new BadRequestException('Solo se puede cambiar la fecha de una entrega pendiente.');
+    const anterior = dia(entrega.fechaProgramada);
+    if (anterior === dto.fecha) return { id: entrega.id, fechaProgramada: anterior };
+    const ocupada = 'Ese destino ya tiene una entrega de este plan en esa fecha.';
+    await this.unico(async () => {
+      const cambiada = await this.prisma.entregaDotacion.updateMany({ where: { id: entrega.id, estado: 'PENDIENTE' }, data: { fechaProgramada: diaComoFecha(dto.fecha) } });
+      if (cambiada.count === 0) throw new BadRequestException('Solo se puede cambiar la fecha de una entrega pendiente.');
+    }, ocupada);
+    if (entrega.coordinadorId) {
+      await this.avisarCoordinador(entrega.coordinadorId, 'Cambió la fecha de una entrega de dotación', `${entrega.plan.nombre}: del ${anterior} al ${dto.fecha}.`);
+    }
+    return { id: entrega.id, fechaProgramada: dto.fecha };
+  }
+
+  /**
+   * Anula una entrega que no se va a hacer (por ejemplo, creada por error). Queda en el historial y libera su fecha. Por defecto corta el
+   * ciclo; si se pide, programa la siguiente contando desde la fecha anulada.
+   */
+  async anularEntrega(dto: AnularEntregaDto, user: any) {
+    const entrega = await this.prisma.entregaDotacion.findUnique({ where: { id: dto.entregaId }, include: { plan: { select: { nombre: true } } } });
+    if (!entrega) throw new NotFoundException('La entrega no existe.');
+    if (entrega.estado !== 'PENDIENTE') throw new BadRequestException('Solo se puede anular una entrega pendiente.');
+    const resultado = await this.prisma.$transaction(async (tx) => {
+      const anulada = await tx.entregaDotacion.updateMany({
+        where: { id: entrega.id, estado: 'PENDIENTE' },
+        data: {
+          estado: 'ANULADA', nota: dto.motivo.trim(), entregadaPorId: String(user.id), entregadaEn: new Date(),
+          // La clave es única por plan y fecha: al anular se aparta para poder crear otra entrega ese mismo día.
+          claveDestino: `${entrega.claveDestino}#anulada:${entrega.id}`,
+        },
+      });
+      if (anulada.count === 0) throw new BadRequestException('Solo se puede anular una entrega pendiente.');
+      return dto.programarSiguiente ? this.programarSiguiente(tx, entrega, dia(entrega.fechaProgramada)) : { siguienteFecha: null, aviso: null };
+    });
+    if (entrega.coordinadorId && entrega.coordinadorId !== String(user.id)) {
+      await this.avisarCoordinador(entrega.coordinadorId, 'Se anuló una entrega de dotación', `${entrega.plan.nombre}: la del ${dia(entrega.fechaProgramada)}.`);
+    }
+    return { id: entrega.id, estado: 'ANULADA', ...resultado };
   }
 
   private async avisarCoordinador(coordinadorId: string, titulo: string, mensaje: string): Promise<void> {
@@ -556,7 +679,7 @@ export class DotacionesService {
     const hoy = fechaEnEcuador(new Date()).dia;
     const estado = dto.estado;
     const quierePendientes = !estado || estado === 'PENDIENTE' || estado === 'POR_ENTREGAR';
-    const quiereCerradas = !estado || estado === 'ENTREGADA' || estado === 'OMITIDA';
+    const quiereCerradas = !estado || ESTADOS_CERRADOS.includes(estado);
     const quiereProgramadas = !estado || estado === 'PROGRAMADA' || estado === 'POR_ENTREGAR';
     const buscar = dto.buscar?.trim();
     const base: Prisma.EntregaDotacionWhereInput = {
@@ -565,7 +688,7 @@ export class DotacionesService {
       ...(dto.desde || dto.hasta
         ? { fechaProgramada: { ...(dto.desde ? { gte: diaComoFecha(dto.desde) } : {}), ...(dto.hasta ? { lte: diaComoFecha(dto.hasta) } : {}) } }
         : {}),
-      ...(buscar ? { persona: { OR: [{ name: { contains: buscar, mode: 'insensitive' } }, { lastname: { contains: buscar, mode: 'insensitive' } }] } } : {}),
+      ...(buscar ? await this.filtroDeBusqueda(buscar) : {}),
     };
     const pendientesQue = (extra: Prisma.EntregaDotacionWhereInput) =>
       this.prisma.entregaDotacion.findMany({
@@ -581,7 +704,7 @@ export class DotacionesService {
       quiereProgramadas ? pendientesQue({ fechaProgramada: { gt: diaComoFecha(hoy) }, plan: { activo: true } }) : [],
       quiereCerradas
         ? this.prisma.entregaDotacion.findMany({
-            where: { ...base, estado: estado === 'ENTREGADA' || estado === 'OMITIDA' ? estado : { in: ['ENTREGADA', 'OMITIDA'] } },
+            where: { ...base, estado: estado && ESTADOS_CERRADOS.includes(estado) ? estado : { in: ESTADOS_CERRADOS } },
             include: INCLUIR_ENTREGA,
             orderBy: [{ fechaProgramada: 'desc' }, { createdAt: 'desc' }],
             take: 500,
@@ -593,6 +716,22 @@ export class DotacionesService {
       .map((e) => ({ ...e, estado: estadoVisible(e.estado, e.fechaProgramada, hoy) }))
       .map((e) => ({ ...e, momento: momentoDeEntrega(e.estado, e.fechaProgramada, hoy) }))
       .sort(compararEntregas);
+  }
+
+  /**
+   * Por persona (cada palabra en el nombre o en el apellido, en cualquier orden) y, en las entregas a una agencia completa, por el nombre
+   * de la agencia.
+   */
+  private async filtroDeBusqueda(buscar: string): Promise<Prisma.EntregaDotacionWhereInput> {
+    const contiene = (texto: string) => ({ contains: texto, mode: 'insensitive' as const });
+    const palabras = buscar.split(/\s+/).filter(Boolean);
+    const agencias = await this.prisma.agencia.findMany({ where: { nombre: contiene(buscar.replace(/^agencia\s+/i, '')) }, select: { id: true } });
+    return {
+      OR: [
+        { persona: { AND: palabras.map((p) => ({ OR: [{ name: contiene(p) }, { lastname: contiene(p) }] })) } },
+        { personaId: null, agenciaId: { in: agencias.map((a) => a.id) } },
+      ],
+    };
   }
 
   /** La firma de quien recibió (imagen pesada: no viaja en el listado). */
@@ -639,7 +778,7 @@ export class DotacionesService {
     this.exigirAcceso(previa.coordinadorId, user);
     const evidencias = await this.prepararEvidencias(dto, userId);
     const hoy = fechaEnEcuador(new Date()).dia;
-    const siguienteFecha = await this.prisma.$transaction(async (tx) => {
+    const siguiente = await this.prisma.$transaction(async (tx) => {
       const entrega = await tx.entregaDotacion.findUnique({
         where: { id: dto.entregaId },
         include: { items: { include: { producto: { select: { nombre: true, usaTallas: true } } } } },
@@ -689,7 +828,7 @@ export class DotacionesService {
       await tx.entregaDotacionEvidencia.createMany({ data: evidencias.map((e) => ({ ...e, entregaId: entrega.id })) });
       return this.programarSiguiente(tx, entrega, hoy);
     });
-    return { ...(await this.entregaRegistrada(dto.entregaId)), siguienteFecha };
+    return { ...(await this.entregaRegistrada(dto.entregaId)), ...siguiente };
   }
 
   /** Valida que las tallas de un producto sumen la cantidad entregada y devuelve solo las que llevan unidades. */
@@ -706,14 +845,14 @@ export class DotacionesService {
     this.exigirAcceso(entrega.coordinadorId, user);
     if (entrega.estado !== 'PENDIENTE') throw new BadRequestException('Solo se puede omitir una entrega pendiente.');
     const hoy = fechaEnEcuador(new Date()).dia;
-    const siguienteFecha = await this.prisma.$transaction(async (tx) => {
+    const siguiente = await this.prisma.$transaction(async (tx) => {
       const cerrada = await tx.entregaDotacion.updateMany({
         where: { id: dto.entregaId, estado: 'PENDIENTE' },
         data: { estado: 'OMITIDA', nota: dto.motivo.trim(), entregadaPorId: String(user.id), entregadaEn: new Date() },
       });
       if (cerrada.count === 0) throw new BadRequestException('Solo se puede omitir una entrega pendiente.');
-      return dto.noRepetir ? null : this.programarSiguiente(tx, entrega, hoy);
+      return dto.noRepetir ? { siguienteFecha: null, aviso: null } : this.programarSiguiente(tx, entrega, hoy);
     });
-    return { id: dto.entregaId, estado: 'OMITIDA', siguienteFecha };
+    return { id: dto.entregaId, estado: 'OMITIDA', ...siguiente };
   }
 }

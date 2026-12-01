@@ -2513,7 +2513,7 @@ model EntregaDotacion {
   /// Cuántas personas cubre la entrega a una agencia (las cantidades del plan se multiplican por esto).
   personasCubiertas Int?
   fechaProgramada   DateTime     @db.Date
-  /// PENDIENTE | ENTREGADA | OMITIDA
+  /// PENDIENTE | ENTREGADA | OMITIDA | ANULADA (en las anuladas, `claveDestino` lleva un sufijo para liberar su fecha)
   estado            String       @default("PENDIENTE")
   entregadaEn       DateTime?
   entregadaPorId    String?

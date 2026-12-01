@@ -4,6 +4,8 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import { Permiso } from '../../common/permisos/permisos.decorators.js';
 import { DotacionesService } from './dotaciones.service.js';
 import {
+  AnularEntregaDto,
+  CambiarFechaEntregaDto,
   CrearEntregasDto,
   EntregaIdDto,
   EstadoPlanDto,
@@ -75,7 +77,7 @@ export class DotacionesController {
   @Permiso(...GESTIONAR_PRODUCTOS)
   @Post('productos/eliminar')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Eliminar un producto que no está en planes ni entregas' })
+  @ApiOperation({ summary: 'Eliminar un producto (sale de planes y entregas pendientes; el historial se conserva)' })
   eliminarProducto(@Body() dto: IdDto) {
     return this.dotaciones.eliminarProducto(dto.id);
   }
@@ -123,7 +125,7 @@ export class DotacionesController {
   @Permiso(...GESTIONAR_PLANES)
   @Post('planes/eliminar')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Eliminar un plan sin entregas realizadas' })
+  @ApiOperation({ summary: 'Eliminar un plan (se descartan sus entregas pendientes; el historial se conserva)' })
   eliminarPlan(@Body() dto: IdDto) {
     return this.dotaciones.eliminarPlan(dto.id);
   }
@@ -174,6 +176,22 @@ export class DotacionesController {
   @ApiOperation({ summary: 'Cambiar quién hace una entrega pendiente' })
   reasignarEntrega(@Body() dto: ReasignarEntregaDto) {
     return this.dotaciones.reasignarEntrega(dto);
+  }
+
+  @Permiso(...GESTIONAR_PLANES)
+  @Post('entregas/fecha')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Cambiar la fecha de una entrega pendiente' })
+  cambiarFecha(@Body() dto: CambiarFechaEntregaDto) {
+    return this.dotaciones.cambiarFecha(dto);
+  }
+
+  @Permiso(...GESTIONAR_PLANES)
+  @Post('entregas/anular')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Anular una entrega pendiente (queda en el historial); opcionalmente programa la siguiente' })
+  anularEntrega(@Body() dto: AnularEntregaDto, @CurrentUser() user: any) {
+    return this.dotaciones.anularEntrega(dto, user);
   }
 
   @Permiso(...ENTREGAR)

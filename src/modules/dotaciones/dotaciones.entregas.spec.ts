@@ -104,10 +104,10 @@ describe('dotaciones: crear, registrar y repetir entregas (base real)', () => {
     const plan = await crearPlan('personas');
     ids.plan = plan.id;
     const dto = { planId: plan.id, modo: 'PERSONAS' as const, destinos: [ids.lav1], coordinadorId: ids.coord, fecha: hoy };
-    expect(await service.crearEntregas(dto)).toEqual({ creadas: 1, yaPendientes: [] });
+    expect(await service.crearEntregas(dto)).toEqual({ creadas: 1, noCreadas: [] });
     const repetida = await service.crearEntregas({ ...dto, destinos: [ids.lav1, ids.lav2] });
     expect(repetida.creadas).toBe(1);
-    expect(repetida.yaPendientes).toHaveLength(1);
+    expect(repetida.noCreadas).toEqual([{ nombre: expect.any(String), motivo: `ya tiene una pendiente para el ${hoy}` }]);
     const entrega = await entregaDe(plan.id, ids.lav1);
     expect(entrega.coordinadorId).toBe(ids.coord);
     expect(entrega.items[0].cantidadPlan).toBe(2);
@@ -188,6 +188,96 @@ describe('dotaciones: crear, registrar y repetir entregas (base real)', () => {
     expect(await env.prisma.entregaDotacion.count({ where: { planId: ids.plan, claveDestino: ids.lav2, estado: 'PENDIENTE' } })).toBe(0);
   });
 
+  it('se puede renombrar una talla con stock, e intercambiar nombres, sin perder las unidades', async () => {
+    const p = await env.prisma.productoDotacion.findUniqueOrThrow({ where: { id: ids.producto }, include: { tallas: { orderBy: { orden: 'asc' } } } });
+    const [m, l] = p.tallas;
+    const guardar = (tallas: Array<{ id?: string; nombre: string }>) =>
+      service.guardarProducto({ id: p.id, nombre: p.nombre, categoriaId: p.categoriaId, usaTallas: true, tallas });
+    const antes = await stockPorTalla();
+    await guardar([{ id: m.id, nombre: 'L' }, { id: l.id, nombre: 'M' }]);
+    expect(await stockPorTalla()).toEqual({ total: antes.total, L: m.stock, M: l.stock });
+    await guardar([{ id: m.id, nombre: 'Mediana' }, { id: l.id, nombre: 'Grande' }]);
+    expect(await stockPorTalla()).toEqual({ total: antes.total, Mediana: m.stock, Grande: l.stock });
+    await expect(guardar([{ id: '00000000-0000-4000-8000-000000000000', nombre: 'M' }])).rejects.toThrow(/vuelve a abrir/);
+    await guardar([{ id: m.id, nombre: 'M' }, { id: l.id, nombre: 'L' }]);
+    expect(await stockPorTalla()).toEqual(antes);
+  });
+
+  it('no deja a una persona con entrega propia y además dentro de la de su agencia', async () => {
+    const plan = await crearPlan('cruce');
+    const base = { planId: plan.id, coordinadorId: ids.coord, fecha: hoy };
+    await service.crearEntregas({ ...base, modo: 'PERSONAS', destinos: [ids.lav1] });
+    const agencia = await service.crearEntregas({ ...base, modo: 'AGENCIA', destinos: [ids.agencia] });
+    expect(agencia).toEqual({ creadas: 0, noCreadas: [{ nombre: expect.any(String), motivo: expect.stringContaining('entregas individuales pendientes') }] });
+    expect((await service.destinosParaEntrega(plan.id)).agencias[0].cruce).toContain('entregas individuales');
+
+    const inverso = await crearPlan('cruce-inverso');
+    await service.crearEntregas({ ...base, planId: inverso.id, modo: 'AGENCIA', destinos: [ids.agencia] });
+    const persona = await service.crearEntregas({ ...base, planId: inverso.id, modo: 'PERSONAS', destinos: [ids.lav2] });
+    expect(persona.noCreadas[0].motivo).toContain('entrega a su agencia');
+    expect((await service.destinosParaEntrega(inverso.id)).personas.every((p) => p.cruce?.includes('su agencia'))).toBe(true);
+    await service.eliminarPlan(plan.id);
+    await service.eliminarPlan(inverso.id);
+  });
+
+  it('se puede cambiar la fecha de una entrega pendiente, sin ir al pasado', async () => {
+    const plan = await crearPlan('fecha');
+    await service.crearEntregas({ planId: plan.id, modo: 'PERSONAS', destinos: [ids.lav1], coordinadorId: ids.coord, fecha: hoy });
+    const e = await entregaDe(plan.id, ids.lav1);
+    await expect(service.cambiarFecha({ entregaId: e.id, fecha: sumarDias(hoy, -1) })).rejects.toThrow(/hoy o futura/);
+    await service.cambiarFecha({ entregaId: e.id, fecha: sumarDias(hoy, 10) });
+    expect((await entregaDe(plan.id, ids.lav1)).fechaProgramada.toISOString().slice(0, 10)).toBe(sumarDias(hoy, 10));
+    await service.eliminarPlan(plan.id);
+  });
+
+  it('anular deja el historial, libera la fecha y corta el ciclo salvo que se pida programar la siguiente', async () => {
+    const plan = await crearPlan('anular');
+    const dto = { planId: plan.id, modo: 'PERSONAS' as const, destinos: [ids.lav1], coordinadorId: ids.coord, fecha: sumarDias(hoy, 3) };
+    await service.crearEntregas(dto);
+    const primera = await entregaDe(plan.id, ids.lav1);
+    expect(await service.anularEntrega({ entregaId: primera.id, motivo: 'Creada por error' }, gestor)).toMatchObject({ siguienteFecha: null, aviso: null });
+    expect(await env.prisma.entregaDotacion.count({ where: { planId: plan.id, estado: 'PENDIENTE' } })).toBe(0);
+    const anuladas = await service.listarEntregas({ planId: plan.id, estado: 'ANULADA' }, gestor);
+    expect(anuladas.map((e) => [e.id, e.estado, e.momento])).toEqual([[primera.id, 'ANULADA', 'CERRADA']]);
+    await expect(service.anularEntrega({ entregaId: primera.id, motivo: 'Otra vez' }, gestor)).rejects.toThrow(/pendiente/);
+
+    // La misma fecha queda libre; al anular pidiendo la siguiente, se cuenta desde la fecha anulada.
+    expect((await service.crearEntregas(dto)).creadas).toBe(1);
+    const segunda = await entregaDe(plan.id, ids.lav1);
+    const r = await service.anularEntrega({ entregaId: segunda.id, motivo: 'Solo esta vez no', programarSiguiente: true }, gestor);
+    expect(r.siguienteFecha).toBe(sumarMeses(dto.fecha, 6));
+    await service.eliminarPlan(plan.id);
+  });
+
+  it('avisa cuando no puede programar la siguiente, y la deja sin asignar si quien entregaba ya no puede', async () => {
+    const plan = await crearPlan('avisos');
+    await service.crearEntregas({ planId: plan.id, modo: 'PERSONAS', destinos: [ids.lav1], coordinadorId: ids.otro, fecha: hoy });
+    await env.prisma.user.update({ where: { id: ids.otro }, data: { estado: 0 } });
+    try {
+      const sinCoordinador = await service.omitirEntrega({ entregaId: (await entregaDe(plan.id, ids.lav1)).id, motivo: 'De vacaciones' }, gestor);
+      expect(sinCoordinador.aviso).toContain('sin asignar');
+      expect((await entregaDe(plan.id, ids.lav1)).coordinadorId).toBeNull();
+    } finally {
+      await env.prisma.user.update({ where: { id: ids.otro }, data: { estado: 1 } });
+    }
+    await service.estadoPlan({ id: plan.id, activo: false });
+    const inactivo = await service.omitirEntrega({ entregaId: (await entregaDe(plan.id, ids.lav1)).id, motivo: 'De vacaciones' }, gestor);
+    expect(inactivo).toMatchObject({ siguienteFecha: null, aviso: expect.stringContaining('el plan está desactivado') });
+    await service.eliminarPlan(plan.id);
+  });
+
+  it('el buscador encuentra por apellido y nombre juntos, y las entregas a agencia por su nombre', async () => {
+    const plan = await crearPlan('buscar');
+    await service.crearEntregas({ planId: plan.id, modo: 'AGENCIA', destinos: [ids.agencia], coordinadorId: ids.coord, fecha: hoy });
+    const agencia = await env.prisma.agencia.findUniqueOrThrow({ where: { id: ids.agencia } });
+    const buscar = (texto: string, planId: string) => service.listarEntregas({ planId, buscar: texto }, gestor);
+    expect(await buscar(`Agencia ${agencia.nombre}`, plan.id)).toHaveLength(1);
+    expect(await buscar('zz-no-existe', plan.id)).toHaveLength(0);
+    await service.eliminarPlan(plan.id);
+    const lav = await env.prisma.user.findUniqueOrThrow({ where: { id: ids.lav1 } });
+    expect((await buscar(`${lav.lastname} ${lav.name}`, ids.plan)).length).toBeGreaterThan(0);
+  });
+
   it('eliminar un plan conserva lo entregado y lo omitido, y descarta solo lo pendiente', async () => {
     const categoria = await env.prisma.categoriaDotacion.create({ data: { nombre: `${env.marca}-cat-borrar` } });
     env.rastrear('CategoriaDotacion', categoria.id);
@@ -218,6 +308,7 @@ describe('dotaciones: crear, registrar y repetir entregas (base real)', () => {
     expect(await env.prisma.entregaDotacionItem.count({ where: { productoId: ids.producto, entrega: { estado: 'ENTREGADA' } } })).toBeGreaterThan(0);
     expect(await env.prisma.entregaDotacion.count({ where: { planId: plan.id } })).toBe(0);
     expect((await service.listarPlanes()).find((p) => p.id === plan.id)).toMatchObject({ activo: false, items: [] });
+    await expect(service.estadoPlan({ id: plan.id, activo: true })).rejects.toThrow(/no tiene productos/);
     await expect(service.registrarIngreso({ productoId: ids.producto, cantidad: 1, talla: 'M' }, gestor)).rejects.toThrow(/no existe/);
 
     const otro = await service.guardarProducto({ nombre: original.nombre, categoriaId: original.categoriaId });

@@ -28,6 +28,8 @@ export class GuardarCategoriaDto {
 }
 
 export class TallaProductoDto {
+  /** La de una talla que ya existe: permite renombrarla sin perder su stock. */
+  @IsOptional() @IsUUID() id?: string;
   @IsString() @IsNotEmpty() @MaxLength(20) nombre!: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(1000000) stock?: number;
 }
@@ -99,12 +101,26 @@ export class ReasignarEntregaDto {
   @IsUUID() coordinadorId!: string;
 }
 
+export class CambiarFechaEntregaDto {
+  @IsUUID() entregaId!: string;
+  /** Nueva fecha, `AAAA-MM-DD` (hoy o futura). */
+  @Matches(DIA) fecha!: string;
+}
+
+export class AnularEntregaDto {
+  @IsUUID() entregaId!: string;
+  @IsString() @MinLength(5) @MaxLength(300) motivo!: string;
+  /** Deja programada la siguiente contando desde la fecha anulada. Sin esto, el ciclo se corta. */
+  @IsOptional() @IsBoolean() programarSiguiente?: boolean;
+}
+
 export class ListarEntregasDto {
   /**
    * PENDIENTE = atrasadas y de hoy · PROGRAMADA = las que vienen (se habilitan en su fecha) · POR_ENTREGAR = pendientes + programadas ·
-   * ENTREGADA / OMITIDA = cerradas. Sin estado: todas.
+   * ENTREGADA / OMITIDA / ANULADA = cerradas. Sin estado: todas.
    */
-  @IsOptional() @IsIn(['PENDIENTE', 'ENTREGADA', 'OMITIDA', 'PROGRAMADA', 'POR_ENTREGAR']) estado?: 'PENDIENTE' | 'ENTREGADA' | 'OMITIDA' | 'PROGRAMADA' | 'POR_ENTREGAR';
+  @IsOptional() @IsIn(['PENDIENTE', 'ENTREGADA', 'OMITIDA', 'ANULADA', 'PROGRAMADA', 'POR_ENTREGAR'])
+  estado?: 'PENDIENTE' | 'ENTREGADA' | 'OMITIDA' | 'ANULADA' | 'PROGRAMADA' | 'POR_ENTREGAR';
   @IsOptional() @IsUUID() planId?: string;
   @IsOptional() @IsString() @MaxLength(100) buscar?: string;
   /** Rango de fecha programada, `AAAA-MM-DD` (ambos extremos incluidos). */
