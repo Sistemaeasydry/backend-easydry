@@ -2362,9 +2362,14 @@ model TareaHistorial {
   accion    String
   actorId   String
   detalle   String?
+  /// Solo en REASIGNADA: quién la tenía y a quién pasó. Sirve para que quien la tuvo siga viéndola y para saber quién puede corregirla.
+  usuarioDesdeId String?
+  usuarioHaciaId String?
   createdAt DateTime  @default(now())
 
   @@index([tareaId])
+  @@index([actorId])
+  @@index([usuarioDesdeId])
   @@map("tareas_rrhh_historial")
 }
 

@@ -46,6 +46,7 @@ describe('TareasService (base real)', () => {
     };
     await nuevo('lavador', 'LAVADOR', { agenciaId: agencia.id, regionId: region.id });
     await nuevo('lavador2', 'LAVADOR', { agenciaId: agencia.id, regionId: region.id });
+    await nuevo('lavador3', 'LAVADOR', { agenciaId: agencia.id, regionId: region.id });
     await nuevo('lavadorVecino', 'LAVADOR', { agenciaId: otraAgencia.id, regionId: region.id });
     await nuevo('lavadorLejano', 'LAVADOR', { agenciaId: lejana.id, regionId: otraRegion.id });
     await nuevo('lavadorInactivo', 'LAVADOR', { agenciaId: agencia.id, regionId: region.id, estado: 0 });
@@ -56,6 +57,11 @@ describe('TareasService (base real)', () => {
     await nuevo('admin', 'ADMIN');
     await nuevo('superAdmin', 'SUPER_ADMIN');
     for (const clave of Object.keys(ids)) actores[clave] = await env.actor(ids[clave]);
+    // La casilla «reasignar las tareas de informe que me asignaron» la traen los roles que reciben tareas; la base local de pruebas puede no tenerla aún.
+    for (const clave of Object.keys(actores)) {
+      const caps: string[] = actores[clave].roleDetails.capacidades ?? [];
+      if (!caps.includes('rrhh.tareas.reasignar.informe')) actores[clave].roleDetails = { ...actores[clave].roleDetails, capacidades: [...caps, 'rrhh.tareas.reasignar.informe'] };
+    }
   });
 
   afterAll(async () => {
@@ -249,6 +255,91 @@ describe('TareasService (base real)', () => {
       expect((await service.detalle(t.id, actores.lider)).asignadoA.id).toBe(temporal.id);
       await service.reasignar({ id: t.id, asignadoAId: ids.lavador }, actores.lider);
       expect((await service.sinResponsableActivo(actores.lider)).map((x) => x.id)).not.toContain(t.id);
+    });
+  });
+
+  describe('reasignar una tarea que nace de un informe', () => {
+    let secuencia = 0;
+    /** Una tarea de informe asignada por el líder a `para`. */
+    const deInforme = async (para = 'lavador') => {
+      const n = ++secuencia;
+      const planId = `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+      const t = await service.crearDesdePlan({ informeId: '99999999-9999-4999-8999-999999999999', planId, titulo: `Plan ${n}`, descripcion: 'Arreglar', asignadoAId: ids[para], agencia: 'Norte' }, actores.lider);
+      return t.id;
+    };
+
+    it('el responsable la pasa a otro con el motivo; el creador y el nuevo responsable reciben el aviso', async () => {
+      const id = await deInforme();
+      await expect(service.reasignar({ id, asignadoAId: ids.lavador2 }, actores.lavador)).rejects.toThrow('Escribe el motivo');
+      const r = await service.reasignar({ id, asignadoAId: ids.lavador2, motivo: 'Hoy no estoy en la agencia' }, actores.lavador);
+      expect(r.asignadoA.id).toBe(ids.lavador2);
+      expect(r.historial.at(-1)).toMatchObject({ accion: 'REASIGNADA', detalle: expect.stringContaining('Motivo: Hoy no estoy en la agencia') });
+      const paraCreador = await env.esperar(async () => (await avisos('TAREA_REASIGNADA', id)).find((a) => a.userId === ids.lider));
+      expect(paraCreador.mensaje).toContain('Hoy no estoy en la agencia');
+      expect((await avisos('TAREA_REASIGNADA', id)).some((a) => a.userId === ids.lavador2)).toBe(true);
+      // quien la pasó no recibe aviso
+      expect((await avisos('TAREA_REASIGNADA', id)).some((a) => a.userId === ids.lavador)).toBe(false);
+    });
+
+    it('no se le devuelve al creador y respeta el alcance', async () => {
+      const id = await deInforme();
+      await expect(service.reasignar({ id, asignadoAId: ids.lider, motivo: 'x' }, actores.lavador)).rejects.toThrow(/quien creó el informe/);
+      await expect(service.reasignar({ id, asignadoAId: ids.lavadorLejano, motivo: 'x' }, actores.lavador)).rejects.toThrow('fuera de tu alcance');
+      // la lista de destinos no incluye al creador
+      expect((await service.asignables(actores.lavador, id)).map((p) => p.id)).not.toContain(ids.lider);
+    });
+
+    it('quien la recibe de él no puede volver a pasarla; el primero la corrige mientras no esté Completada', async () => {
+      const id = await deInforme();
+      await service.reasignar({ id, asignadoAId: ids.lavador2, motivo: 'Para que la haga él' }, actores.lavador);
+      await expect(service.reasignar({ id, asignadoAId: ids.lavador3, motivo: 'Tampoco puedo' }, actores.lavador2)).rejects.toThrow(/solo la reasigna|Solo puede reasignarla/);
+      // se equivocó: la corrige
+      const corregida = await service.reasignar({ id, asignadoAId: ids.lavador3, motivo: 'Me equivoqué de persona' }, actores.lavador);
+      expect(corregida.asignadoA.id).toBe(ids.lavador3);
+      expect(corregida.historial.filter((h) => h.accion === 'REASIGNADA')).toHaveLength(2);
+      // ya completada, no
+      await completar(id, 'lavador3');
+      await expect(service.reasignar({ id, asignadoAId: ids.lavador2, motivo: 'x' }, actores.lavador)).rejects.toThrow('Solo se puede reasignar una tarea Pendiente.');
+    });
+
+    it('quien la tuvo y quien la pasó la siguen viendo como «Reasignada», en Tareas asignadas, y no revisan', async () => {
+      const id = await deInforme();
+      await service.reasignar({ id, asignadoAId: ids.lavador2, motivo: 'Para que la haga él' }, actores.lavador);
+      await service.reasignar({ id, asignadoAId: ids.lavador3, motivo: 'Mejor ella' }, actores.lavador);
+      for (const quien of ['lavador', 'lavador2']) {
+        const lista = await service.asignadas({}, actores[quien]);
+        const t = lista.find((x) => x.id === id);
+        expect(t, quien).toBeTruthy();
+        expect(t?.reasignadaPorMi).toBe(quien === 'lavador' || quien === 'lavador2');
+        expect((await service.detalle(id, actores[quien])).id).toBe(id);
+      }
+      // el creador la ve en las suyas, sin marca, y los demás no la ven
+      expect((await service.asignadas({}, actores.lider)).find((x) => x.id === id)?.reasignadaPorMi).toBe(false);
+      await expect(service.detalle(id, actores.liderVecino)).rejects.toThrow(/No tienes acceso/);
+      // la revisión es solo de quien creó el informe
+      await completar(id, 'lavador3');
+      await expect(service.revisar({ id, accion: 'APROBAR' } as never, actores.lavador)).rejects.toThrow(/Solo quien asignó/);
+      expect((await service.revisar({ id, accion: 'APROBAR' } as never, actores.lider)).estado).toBe('REVISADA');
+    });
+
+    it('el creador reasigna solo si el responsable ya no está activo, y entonces el nuevo responsable recibe de nuevo su oportunidad', async () => {
+      const id = await deInforme();
+      await expect(service.reasignar({ id, asignadoAId: ids.lavador2 }, actores.lider)).rejects.toThrow(/Esta tarea de informe/);
+      await env.prisma.user.update({ where: { id: ids.lavador }, data: { estado: 0 } });
+      try {
+        const r = await service.reasignar({ id, asignadoAId: ids.lavador2 }, actores.lider);
+        expect(r.asignadoA.id).toBe(ids.lavador2);
+        // lavador2 es ahora el primero de la cadena: puede pasarla una vez
+        const otra = await service.reasignar({ id, asignadoAId: ids.lavador3, motivo: 'Es de su zona' }, actores.lavador2);
+        expect(otra.asignadoA.id).toBe(ids.lavador3);
+      } finally {
+        await env.prisma.user.update({ where: { id: ids.lavador }, data: { estado: 1 } });
+      }
+    });
+
+    it('las tareas normales siguen como antes: solo las reasigna quien las asignó', async () => {
+      const t = await crear('lider', 'lavador');
+      await expect(service.reasignar({ id: t.id, asignadoAId: ids.lavador2, motivo: 'x' }, actores.lavador)).rejects.toThrow(/Solo quien asignó/);
     });
   });
 

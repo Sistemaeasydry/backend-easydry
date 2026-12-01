@@ -475,6 +475,7 @@ for (const rol of ROLES_BASE) {
   ];
   const extra: CodigoPermiso[] = [
     'rrhh.tareas.propias',
+    'rrhh.tareas.reasignar.informe',
     'rrhh.timbrar',
     ...(ROLES_TIMBRADA_VOLUNTARIA.includes(rol.namerol) ? [] : p('rrhh.timbrada.obligatoria')),
     ...(ROLES_ASIGNAN_TAREAS.includes(rol.namerol) ? p('rrhh.tareas.asignar', 'rrhh.tareas.crear', 'rrhh.tareas.revisar', 'rrhh.tareas.cancelar', 'rrhh.tareas.reasignar') : []),

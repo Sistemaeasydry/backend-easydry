@@ -68,7 +68,7 @@ describe('matriz acordada de permisos por rol', () => {
 
   it('el lavador no opera la plataforma: solo ve sus resultados de auditoría, timbra (obligatoria) y recibe tareas', () => {
     const permisos = CODIGOS_PERMISOS.filter((c) => tienePermiso(usuario('LAVADOR'), c));
-    expect(permisos.sort()).toEqual(['informes.ver', 'inspecciones.ver', 'rrhh.tareas.propias', 'rrhh.timbrada.obligatoria', 'rrhh.timbrar']);
+    expect(permisos.sort()).toEqual(['informes.ver', 'inspecciones.ver', 'rrhh.tareas.propias', 'rrhh.tareas.reasignar.informe', 'rrhh.timbrada.obligatoria', 'rrhh.timbrar']);
   });
 
   it('RRHH: todos reciben tareas y todos timbran; asignan solo los acordados; las ubicaciones, solo los administradores', () => {

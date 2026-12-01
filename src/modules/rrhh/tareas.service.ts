@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { resolverAlcance } from '../../common/permisos/alcance.js';
+import { tienePermiso } from '../../common/permisos/capacidades.js';
 import { FUNCION, tieneFuncion } from '../../common/permisos/funciones.js';
 import type { AdjuntoTareaDto, CancelarTareaDto, CompletarTareaDto, CrearTareaDto, ListarTareasDto, ReasignarTareaDto, RevisarTareaDto } from './dto/rrhh.dto.js';
 import { MAX_ADJUNTOS, MAX_BYTES_ADJUNTO, NUMERO_TAREA, personaEnAlcance, tareaVencida, whereUsuariosEnAlcance } from './rrhh.reglas.js';
@@ -55,10 +56,36 @@ export class TareasService {
 
   private esAdmin = (user: any) => tieneFuncion(user, FUNCION.ADMINISTRADOR);
 
-  /** Puede ver la tarea: el responsable, quien la asignó y, solo para consultarla, un administrador. */
+  /** Puede ver la tarea: el responsable, quien la asignó, quien la tuvo o la reasignó y, solo para consultarla, un administrador. */
   private puedeVer(user: any, t: TareaCompleta): boolean {
     const yo = String(user.id);
-    return t.asignadoAId === yo || t.asignadoPorId === yo || this.esAdmin(user);
+    return t.asignadoAId === yo || t.asignadoPorId === yo || this.esAdmin(user) || this.laReasigno(yo, t);
+  }
+
+  /** ¿Pasó esta tarea a otra persona, o fue quien la reasignó? (la sigue viendo, solo para consulta). */
+  private laReasigno(yo: string, t: TareaCompleta): boolean {
+    return t.historial.some((h) => h.accion === 'REASIGNADA' && (h.actorId === yo || h.usuarioDesdeId === yo));
+  }
+
+  /**
+   * Quien puede reasignar una tarea de informe como responsable: el primer responsable (o, si quien la creó la reasignó, la persona a quien se la
+   * pasó). Sigue pudiendo corregir a quién se la pasó mientras la tarea no esté Completada. Quien la recibe de él no puede volver a pasarla.
+   */
+  private raizDeReasignacion(t: TareaCompleta): string {
+    const movimientos = t.historial.filter((h) => h.accion === 'REASIGNADA');
+    let raiz: string | null = movimientos.length ? (movimientos[0].usuarioDesdeId ?? null) : t.asignadoAId;
+    for (const m of movimientos) if (m.actorId === t.asignadoPorId) raiz = m.usuarioHaciaId ?? null;
+    return raiz ?? t.asignadoAId;
+  }
+
+  /** Tareas de informe: ¿puede este usuario reasignarla ahora? (Pendiente, y como responsable o, si el responsable ya no está activo, como creador.) */
+  private puedeReasignar(user: any, t: TareaCompleta): boolean {
+    if (t.estado !== 'PENDIENTE') return false;
+    const yo = String(user.id);
+    // Quien asignó una tarea normal la reasigna (el permiso de reasignar lo exige la ruta). En las de informe: el primer responsable con su casilla, o quien creó el informe si el responsable ya no está activo.
+    if (!t.informeId) return this.puedeGestionar(user, t);
+    if (this.raizDeReasignacion(t) === yo && tienePermiso(user, 'rrhh.tareas.reasignar.informe')) return true;
+    return this.puedeGestionar(user, t) && t.asignadoA.estado !== 1;
   }
 
   /** Revisa, cancela o reasigna: solo quien asignó la tarea. */
@@ -134,8 +161,9 @@ export class TareasService {
 
   // ───────────────────────── Presentación ─────────────────────────
 
-  private async presentar(tareas: TareaCompleta[]) {
+  private async presentar(tareas: TareaCompleta[], user?: any) {
     const ahora = new Date();
+    const yo = user?.id ? String(user.id) : null;
     const informeIds = [...new Set(tareas.map((t) => t.informeId).filter(Boolean))] as string[];
     const actorIds = [...new Set(tareas.flatMap((t) => t.historial.map((h) => h.actorId)))];
     const [informes, actores] = await Promise.all([
@@ -161,6 +189,9 @@ export class TareasService {
       canceladaEn: t.canceladaEn,
       motivoCancelacion: t.motivoCancelacion,
       origen: t.informeId ? { informeId: t.informeId, numero: numeroInforme.get(t.informeId) ?? null } : null,
+      /** Para quien mira: la reasignó o la tuvo y ahora es de otra persona (la ve como «Reasignada», solo para consulta). */
+      reasignadaPorMi: !!yo && t.asignadoAId !== yo && t.asignadoPorId !== yo && this.laReasigno(yo, t),
+      puedeReasignar: !!user && this.puedeReasignar(user, t),
       adjuntos: t.adjuntos.map((a) => ({ id: a.id, etapa: a.etapa, key: a.key, nombre: a.nombre, mime: a.mime, tamanioBytes: a.tamanioBytes, tipo: a.tipo })),
       historial: t.historial.map((h) => ({ id: h.id, accion: h.accion, actor: nombreActor.get(h.actorId) ?? '', detalle: h.detalle, fecha: h.createdAt })),
     }));
@@ -172,8 +203,8 @@ export class TareasService {
     return t;
   }
 
-  private async presentarUna(id: string) {
-    return (await this.presentar([await this.cargar(id)]))[0];
+  private async presentarUna(id: string, user?: any) {
+    return (await this.presentar([await this.cargar(id)], user))[0];
   }
 
   private avisar(userIds: string[], titulo: string, mensaje: string, tarea: { id: string; numero: number }, tipo: TipoNotificacion) {
@@ -199,18 +230,22 @@ export class TareasService {
       orderBy: { createdAt: 'desc' },
       take: 500,
     });
-    return this.presentar(tareas);
+    return this.presentar(tareas, user);
   }
 
-  /** Tareas que asigné yo, para darles seguimiento. */
+  /** Tareas que asigné yo, para darles seguimiento, y las que reasigné o tuve y pasé a otra persona (solo para consulta). */
   async asignadas(dto: ListarTareasDto, user: any) {
+    const yo = String(user.id);
     const tareas = await this.prisma.tareaRrhh.findMany({
-      where: { ...this.filtros(dto), asignadoPorId: String(user.id) },
+      where: {
+        ...this.filtros(dto),
+        OR: [{ asignadoPorId: yo }, { historial: { some: { accion: 'REASIGNADA', OR: [{ actorId: yo }, { usuarioDesdeId: yo }] } } }],
+      },
       include: INCLUIR_TAREA,
       orderBy: { createdAt: 'desc' },
       take: 500,
     });
-    return this.presentar(tareas);
+    return this.presentar(tareas, user);
   }
 
   /** Todas las tareas, de cualquier persona: solo para consulta de ADMIN y SUPER_ADMIN. */
@@ -222,17 +257,20 @@ export class TareasService {
       orderBy: { createdAt: 'desc' },
       take: 500,
     });
-    return this.presentar(tareas);
+    return this.presentar(tareas, user);
   }
 
   async detalle(id: string, user: any) {
     const t = await this.cargar(id);
     if (!this.puedeVer(user, t)) throw new ForbiddenException('No tienes acceso a esta tarea.');
-    return (await this.presentar([t]))[0];
+    return (await this.presentar([t], user))[0];
   }
 
   /** Personas a las que puedo asignar una tarea: activas, que reciben tareas, a mi alcance o con mi agencia o región en el suyo, y distintas de mí. */
-  async asignables(user: any) {
+  async asignables(user: any, tareaId?: string) {
+    // Reasignando una tarea de informe como responsable no se le puede devolver a quien la creó: se excluye de la lista.
+    const excluirCreador = tareaId ? (await this.prisma.tareaRrhh.findUnique({ where: { id: tareaId }, select: { asignadoPorId: true, informeId: true } })) : null;
+    const sinCreador = excluirCreador?.informeId && excluirCreador.asignadoPorId !== String(user.id) ? excluirCreador.asignadoPorId : null;
     const alcance = resolverAlcance(user);
     const yo = this.comoPersona(user);
     const regionYo = yo.regionId ?? yo.agencia.regionId ?? yo.bodega.regionId;
@@ -247,7 +285,7 @@ export class TareasService {
         AND: [
           // Con alcance nacional el filtro de alcance es `{}` (todos); dentro de un `OR` ese `{}` no se comporta como «todos», así que se omite.
           alcance.tipo === 'GLOBAL' ? {} : { OR: [whereUsuariosEnAlcance(alcance) as Prisma.UserWhereInput, ...superiores] },
-          { estado: 1, id: { not: String(user.id) }, role: { capacidades: { has: 'rrhh.tareas.propias' } } },
+          { estado: 1, id: { notIn: [String(user.id), ...(sinCreador ? [sinCreador] : [])] }, role: { capacidades: { has: 'rrhh.tareas.propias' } } },
         ],
       },
       select: { id: true, name: true, lastname: true, role: { select: { namerol: true } }, agencia: { select: { nombre: true } } },
@@ -265,7 +303,7 @@ export class TareasService {
       orderBy: { createdAt: 'asc' },
       take: 500,
     });
-    return this.presentar(tareas);
+    return this.presentar(tareas, user);
   }
 
   // ───────────────────────── Acciones ─────────────────────────
@@ -292,7 +330,7 @@ export class TareasService {
       },
     });
     await this.avisar([persona.id], 'Nueva tarea asignada', `${nombreDe(user)} te asignó «${titulo}».`, tarea, 'TAREA_ASIGNADA');
-    return this.presentarUna(tarea.id);
+    return this.presentarUna(tarea.id, user);
   }
 
   /**
@@ -351,7 +389,7 @@ ${(datos.descripcion || datos.titulo).trim()}`.slice(0, 2000),
       data: { estado: 'COMPLETADA', respuesta, completadaEn: new Date(), adjuntos: { create: adjuntos }, historial: { create: { accion: 'COMPLETADA', actorId: String(user.id), detalle: null } } },
     });
     await this.avisar([t.asignadoPorId], 'Tarea completada', `${nombreDe(t.asignadoA)} completó «${t.titulo}». Revísala.`, t, 'TAREA_COMPLETADA');
-    return this.presentarUna(t.id);
+    return this.presentarUna(t.id, user);
   }
 
   async revisar(dto: RevisarTareaDto, user: any) {
@@ -373,7 +411,7 @@ ${(datos.descripcion || datos.titulo).trim()}`.slice(0, 2000),
       });
       await this.avisar([t.asignadoAId], 'Tarea devuelta', `«${t.titulo}» volvió a Pendiente: ${motivo}`, t, 'TAREA_DEVUELTA');
     }
-    return this.presentarUna(t.id);
+    return this.presentarUna(t.id, user);
   }
 
   async cancelar(dto: CancelarTareaDto, user: any) {
@@ -386,15 +424,31 @@ ${(datos.descripcion || datos.titulo).trim()}`.slice(0, 2000),
       data: { estado: 'CANCELADA', canceladaEn: new Date(), motivoCancelacion: motivo, historial: { create: { accion: 'CANCELADA', actorId: String(user.id), detalle: motivo } } },
     });
     await this.avisar([t.asignadoAId], 'Tarea cancelada', `«${t.titulo}» fue cancelada${motivo ? `: ${motivo}` : '.'}`, t, 'TAREA_CANCELADA');
-    return this.presentarUna(t.id);
+    return this.presentarUna(t.id, user);
   }
 
+  /**
+   * Reasignar. Las tareas normales las reasigna quien las asignó. Las que nacen de un informe, además, su responsable (una sola vez: quien la
+   * recibe de él ya no puede pasarla, y él puede corregir a quién se la pasó mientras no esté Completada), siempre con el motivo; quien creó el
+   * informe solo cuando el responsable ya no está activo.
+   */
   async reasignar(dto: ReasignarTareaDto, user: any) {
     const t = await this.cargar(dto.id);
-    if (!this.puedeGestionar(user, t)) throw new ForbiddenException('Solo quien asignó la tarea puede reasignarla.');
+    const yo = String(user.id);
+    if (!this.puedeGestionar(user, t) && !(t.informeId && this.raizDeReasignacion(t) === yo && tienePermiso(user, 'rrhh.tareas.reasignar.informe'))) {
+      throw new ForbiddenException(t.informeId ? 'Solo puede reasignarla quien la recibió primero, o quien creó el informe si el responsable ya no está activo.' : 'Solo quien asignó la tarea puede reasignarla.');
+    }
     if (t.estado !== 'PENDIENTE') throw new BadRequestException('Solo se puede reasignar una tarea Pendiente.');
+    if (!this.puedeReasignar(user, t)) {
+      throw new ForbiddenException(t.informeId ? 'Esta tarea de informe solo la reasigna quien la recibió primero; quien creó el informe, solo si el responsable ya no está activo.' : 'No tienes permiso para reasignar tareas.');
+    }
     if (dto.asignadoAId === t.asignadoAId) throw new BadRequestException('La tarea ya está asignada a esa persona.');
+    const comoResponsable = !!t.informeId && !this.puedeGestionar(user, t);
+    const motivo = dto.motivo?.trim() || null;
+    if (comoResponsable && !motivo) throw new BadRequestException('Escribe el motivo de la reasignación.');
+    if (comoResponsable && dto.asignadoAId === t.asignadoPorId) throw new BadRequestException('No se le puede devolver la tarea a quien creó el informe.');
     const nueva = await this.validarResponsable(user, dto.asignadoAId);
+    const detalle = `${nombreDe(t.asignadoA)} → ${nombreDe(nueva)}${motivo ? `. Motivo: ${motivo}` : ''}`;
     await this.prisma.tareaRrhh.update({
       where: { id: t.id },
       data: {
@@ -402,12 +456,14 @@ ${(datos.descripcion || datos.titulo).trim()}`.slice(0, 2000),
         agenciaId: nueva.agenciaId ?? null,
         regionId: nueva.regionId ?? nueva.agencia?.regionId ?? nueva.bodega?.regionId ?? null,
         vencidaAvisadaEn: null,
-        historial: { create: { accion: 'REASIGNADA', actorId: String(user.id), detalle: `${nombreDe(t.asignadoA)} → ${nombreDe(nueva)}` } },
+        historial: { create: { accion: 'REASIGNADA', actorId: yo, detalle, usuarioDesdeId: t.asignadoAId, usuarioHaciaId: nueva.id } },
       },
     });
     await this.avisar([nueva.id], 'Tarea asignada', `${nombreDe(user)} te asignó «${t.titulo}».`, t, 'TAREA_REASIGNADA');
-    if (t.asignadoA.estado === 1) await this.avisar([t.asignadoAId], 'Tarea reasignada', `«${t.titulo}» pasó a ${nombreDe(nueva)}.`, t, 'TAREA_REASIGNADA');
-    return this.presentarUna(t.id);
+    // Quien la tenía se entera, salvo que haya sido él quien la pasó; quien creó el tarea, cuando la pasó otra persona (con el motivo).
+    if (t.asignadoAId !== yo && t.asignadoA.estado === 1) await this.avisar([t.asignadoAId], 'Tarea reasignada', `«${t.titulo}» pasó a ${nombreDe(nueva)}.`, t, 'TAREA_REASIGNADA');
+    if (t.asignadoPorId !== yo) await this.avisar([t.asignadoPorId], 'Tarea reasignada', `${nombreDe(user)} pasó «${t.titulo}» de ${nombreDe(t.asignadoA)} a ${nombreDe(nueva)}${motivo ? `. Motivo: ${motivo}` : '.'}`, t, 'TAREA_REASIGNADA');
+    return this.presentarUna(t.id, user);
   }
 
   // ───────────────────────── Tarea diaria ─────────────────────────

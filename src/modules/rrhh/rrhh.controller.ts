@@ -12,6 +12,7 @@ import {
   ConsultarTimbradasDto,
   CrearTareaDto,
   ActivarFinesDeSemanaDto,
+  AsignablesDto,
   QuitarFinDeSemanaDto,
   EditarAjusteDto,
   EditarHorarioDto,
@@ -200,7 +201,7 @@ export class RrhhController {
     return this.tareas.completar(dto, user);
   }
 
-  @Permiso('rrhh.tareas.asignar')
+  @Permiso('rrhh.tareas.asignar', 'rrhh.tareas.propias')
   @Post('tareas/asignadas')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Tareas que asigné yo' })
@@ -216,12 +217,12 @@ export class RrhhController {
     return this.tareas.todas(dto, user);
   }
 
-  @Permiso('rrhh.tareas.asignar')
+  @Permiso('rrhh.tareas.asignar', 'rrhh.tareas.reasignar.informe', 'rrhh-tareas.mis.reasignar')
   @Post('tareas/asignables')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Personas a las que puedo asignar una tarea' })
-  asignables(@CurrentUser() user: any) {
-    return this.tareas.asignables(user);
+  @ApiOperation({ summary: 'Personas a las que puedo asignar o reasignar una tarea' })
+  asignables(@Body() dto: AsignablesDto, @CurrentUser() user: any) {
+    return this.tareas.asignables(user, dto?.tareaId);
   }
 
   @Permiso('rrhh.tareas.asignar')
@@ -256,7 +257,7 @@ export class RrhhController {
     return this.tareas.cancelar(dto, user);
   }
 
-  @Permiso('rrhh.tareas.reasignar', 'rrhh-tareas.asignadas.reasignar')
+  @Permiso('rrhh.tareas.reasignar', 'rrhh-tareas.asignadas.reasignar', 'rrhh.tareas.reasignar.informe', 'rrhh-tareas.mis.reasignar')
   @Post('tareas/reasignar')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Reasignar una tarea Pendiente a otra persona' })

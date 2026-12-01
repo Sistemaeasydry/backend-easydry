@@ -134,6 +134,7 @@ export const CATALOGO_PERMISOS = [
   def('RRHH', 'rrhh.tareas.crear', 'Crear tareas', 'Asignar una tarea nueva a una persona de su ámbito. Se activa junto con la lista de tareas asignadas.'),
   def('RRHH', 'rrhh.tareas.revisar', 'Revisar tareas completadas', 'Aprobar o devolver una tarea que su responsable marcó como completada.'),
   def('RRHH', 'rrhh.tareas.cancelar', 'Cancelar tareas', 'Cancelar una tarea Pendiente con su motivo.'),
+  def('RRHH', 'rrhh.tareas.reasignar.informe', 'Reasignar las tareas de informe que me asignaron', 'Pasar a otra persona una tarea Pendiente que nació de un informe y le asignaron. La corrige mientras no esté Completada; quien la recibe de él ya no puede pasarla.'),
   def('RRHH', 'rrhh.tareas.reasignar', 'Reasignar tareas', 'Pasar una tarea Pendiente a otra persona de su ámbito.'),
   def('RRHH', 'rrhh.ubicaciones.gestionar', 'Configurar ubicación de agencias y bodegas', 'Fijar la ubicación de cada agencia y bodega contra la que se valida la timbrada (el radio es fijo por canal).'),
   def('RRHH', 'rrhh.ubicaciones.quitar', 'Quitar ubicación de agencias y bodegas', 'Quitar la ubicación guardada de una agencia o bodega. Mientras no tenga ubicación, su personal no puede timbrar.'),

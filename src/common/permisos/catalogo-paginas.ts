@@ -341,7 +341,10 @@ export const PAGINAS: readonly PaginaDef[] = [
 
   // RRHH: cada pantalla tiene su parte propia (lo mío) y la del equipo. Todos los roles menos ADMIN y SUPER_ADMIN timbran y reciben tareas.
   pagina('rrhh-tareas', 'Tareas del personal', '/rrhh/tareas', 'rrhh/tareas', [], [
-    sub('rrhh-tareas', 'mis', 'Mis tareas', ['rrhh.tareas.propias'], []),
+    sub('rrhh-tareas', 'mis', 'Mis tareas', ['rrhh.tareas.propias'], [
+      // Las tareas que nacen de un informe se pueden pasar a otra persona: la casilla la traen por ahora todos los roles que reciben tareas.
+      accion('rrhh-tareas.mis.reasignar', 'Reasignar las tareas de informe que me asignaron', ['rrhh.tareas.reasignar.informe'], { migrarSi: ['rrhh.tareas.propias'] }),
+    ]),
     // Cada operación es una casilla: quien ya asignaba tareas conserva todas (se migran desde `rrhh.tareas.asignar`).
     sub('rrhh-tareas', 'asignadas', 'Tareas asignadas', ['rrhh.tareas.asignar'], [
       accion('rrhh-tareas.asignadas.crear', 'Crear tarea', ['rrhh.tareas.crear'], { migrarSi: ['rrhh.tareas.asignar'] }),

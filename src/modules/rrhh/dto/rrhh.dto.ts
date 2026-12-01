@@ -283,6 +283,19 @@ export class CancelarTareaDto extends TareaIdDto {
 export class ReasignarTareaDto extends TareaIdDto {
   @IsUUID()
   asignadoAId!: string;
+
+  /** Obligatorio cuando reasigna el responsable de una tarea de informe. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  motivo?: string;
+}
+
+export class AsignablesDto {
+  /** Si se manda, la lista excluye a quien creó esa tarea de informe (no se le devuelve). */
+  @IsOptional()
+  @IsUUID()
+  tareaId?: string;
 }
 
 export class ListarTareasDto {
