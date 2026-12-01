@@ -1,3 +1,5 @@
+import { whereBorradorPropio } from '../auditorias/informes.reglas.js';
+import { whereBorrador5sPropio } from '../auditorias/auditoria5s.reglas.js';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { textoTallas } from '../dotaciones/dotaciones.reglas.js';
 import type { Prisma } from '@prisma/client';
@@ -101,9 +103,10 @@ const nombreDe = (u?: { name?: string | null; lastname?: string | null } | null)
 const titulo = (s?: string | null): string => (s ? `${s.charAt(0).toUpperCase()}${s.slice(1).toLowerCase().replace(/_/g, ' ')}` : '');
 /** Tope de filas persona-día del reporte de timbradas, para que un periodo muy largo no tumbe el servidor. */
 const LIMITE_PERSONA_DIA = 60_000;
+const PUNTUALIDAD_RRHH: Record<string, string> = { A_TIEMPO: 'A tiempo', MUY_ANTES: 'Muy antes', ATRASADO: 'Atrasado' };
 /** Cómo se llama cada estado del día en el reporte de timbradas. */
 const ESTADO_DIA_RRHH: Record<string, string> = {
-  CUMPLE: 'Cumple', ATRASO: 'Atraso', ENTRADA_TEMPRANA: 'Entrada temprana', SALIDA_ANTICIPADA: 'Salida anticipada', SALIDA_TARDIA: 'Salida tardía',
+  CUMPLE: 'A tiempo', ATRASO: 'Atrasado', ENTRADA_TEMPRANA: 'Entrada muy antes', SALIDA_ANTICIPADA: 'Salida muy antes', SALIDA_TARDIA: 'Extras',
   INCOMPLETO: 'Incompleto', SIN_MARCA: 'Sin marca', DIA_LIBRE: 'Día libre', PENDIENTE: 'Pendiente', EN_CURSO: 'En curso', SIN_HORARIO: 'Sin horario',
   NO_OBLIGATORIO: 'No obligatorio timbrar', REGISTRADO: 'Registrado',
 };
@@ -1424,7 +1427,7 @@ export class ReportesService {
     const desde = new Date(`${ctx.rango!.desde}T00:00:00Z`);
     const hasta = new Date(`${ctx.rango!.hasta}T00:00:00Z`);
     const filas = await this.prisma.informeInspeccion.findMany({
-      where: { deletedAt: null, agenciaId: { in: ctx.ids }, fecha: { gte: desde, lte: hasta }, ...(ctx.dto.estado ? { estado: ctx.dto.estado } : {}) },
+      where: { deletedAt: null, agenciaId: { in: ctx.ids }, fecha: { gte: desde, lte: hasta }, ...(ctx.dto.estado ? { estado: ctx.dto.estado } : {}), AND: [whereBorradorPropio(ctx.user)] },
       include: { inspector: { select: { name: true, lastname: true } } },
       orderBy: [{ fecha: 'asc' }, { numero: 'asc' }],
     });
@@ -1448,6 +1451,7 @@ export class ReportesService {
         fecha: { gte: desde, lte: hasta },
         ...(ctx.dto.estado ? { estado: ctx.dto.estado } : {}),
         ...(ctx.dto.semaforo ? { semaforo: ctx.dto.semaforo } : {}),
+        AND: [whereBorrador5sPropio(ctx.user)],
       },
       include: { auditor: { select: { name: true, lastname: true } } },
       orderBy: [{ fecha: 'asc' }, { codigo: 'asc' }],
@@ -1536,9 +1540,13 @@ export class ReportesService {
             salida: e.salidaReal ?? '',
             sitio: sitioDelDia.get(`${e.userId}|${e.dia}`) ?? '',
             estado: ESTADO_DIA_RRHH[e.estado] ?? e.estado,
+            estadoEntrada: PUNTUALIDAD_RRHH[e.puntualidadEntrada ?? ''] ?? '',
+            // En la salida, pasarse de la hora no es un atraso: son extras.
+            estadoSalida: e.puntualidadSalida === 'ATRASADO' ? 'Extras' : (PUNTUALIDAD_RRHH[e.puntualidadSalida ?? ''] ?? ''),
             minutosEntrada: e.minutosEntrada,
+            horasProgramadas: e.horasProgramadas,
             horas: e.horasReales,
-            horasHorario: e.horasDentroHorario,
+            minutosExtras: e.minutosDespuesSalida,
           },
         };
       })
