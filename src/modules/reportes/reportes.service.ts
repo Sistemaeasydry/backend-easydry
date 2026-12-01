@@ -102,6 +102,8 @@ const nombreDe = (u?: { name?: string | null; lastname?: string | null } | null)
 const titulo = (s?: string | null): string => (s ? `${s.charAt(0).toUpperCase()}${s.slice(1).toLowerCase().replace(/_/g, ' ')}` : '');
 /** Tope de filas persona-día del reporte de timbradas, para que un periodo muy largo no tumbe el servidor. */
 const LIMITE_PERSONA_DIA = 60_000;
+/** Minutos escritos como horas y minutos: 188 es «3 h 8 min». */
+const textoHorasMinutos = (min: number): string => `${Math.floor(min / 60)} h ${min % 60} min`;
 const PUNTUALIDAD_RRHH: Record<string, string> = { A_TIEMPO: 'A tiempo', MUY_ANTES: 'Muy antes', ATRASADO: 'Atrasado' };
 /** Cómo se llama cada estado del día en el reporte de timbradas. */
 const ESTADO_DIA_RRHH: Record<string, string> = {
@@ -1545,7 +1547,7 @@ export class ReportesService {
             minutosEntrada: e.minutosEntrada,
             horasProgramadas: e.horasProgramadas,
             horas: e.horasReales,
-            minutosExtras: e.minutosDespuesSalida,
+            horasExtras: e.minutosDespuesSalida === null ? '' : textoHorasMinutos(e.minutosDespuesSalida),
           },
         };
       })
