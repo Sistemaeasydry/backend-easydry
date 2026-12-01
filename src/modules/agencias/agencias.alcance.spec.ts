@@ -156,6 +156,36 @@ describe('Agencias: alcance por rol (base real)', () => {
     });
   });
 
+  describe('líder y lavadores del coordinador regional', () => {
+    /** El coordinador de R1 con las casillas nuevas: asignar líder y gestionar lavadores. */
+    const coordinador = (clave: 'supR1' | 'supR2') => ({
+      ...actores[clave],
+      roleDetails: { ...actores[clave].roleDetails, capacidades: [...actores[clave].roleDetails.capacidades, 'agencias.lideres.asignar', 'operadores.gestionar', 'operadores.registrar', 'operadores.editar'] },
+    });
+
+    it('asigna como líder a un líder de su región y no toca el aprobador ni a quien no es líder', async () => {
+      await service.updateAgencia({ id: a2.id, liderOperadorId: ids.ana } as any, coordinador('supR1'));
+      expect((await env.prisma.user.findUniqueOrThrow({ where: { id: ids.ana } })).agenciaId).toBe(a2.id);
+      await expect(service.updateAgencia({ id: a2.id, liderOperadorId: ids.luis } as any, coordinador('supR1'))).rejects.toThrow(/rol de líder/);
+      await expect(service.updateAgencia({ id: a2.id, gerenteId: ids.ana } as any, coordinador('supR1'))).rejects.toThrow(/aprobador/);
+    });
+
+    it('no asigna líder sin la casilla ni a alguien de otra región', async () => {
+      await expect(service.updateAgencia({ id: a1.id, liderOperadorId: ids.ana } as any, actores.supR1)).rejects.toThrow(/líder/);
+      await expect(service.updateAgencia({ id: a1.id, liderOperadorId: ids.sinSede } as any, coordinador('supR1'))).rejects.toThrow(/zona/);
+      await expect(service.updateAgencia({ id: a3.id, liderOperadorId: ids.ana } as any, coordinador('supR1'))).rejects.toThrow(/alcance/);
+    });
+
+    it('registra y edita lavadores solo en su región', async () => {
+      const dto = { nombres: 'Zona', apellidos: 'Ajena', nivel: 'JUNIOR', cedula: '0955555555', password: 'Lavado#2026Seco', rol: 'LAVADOR' } as any;
+      await expect(service.createOperador({ ...dto, agenciaId: a3.id }, ids.supR1, coordinador('supR1'))).rejects.toThrow(/alcance/);
+      await expect(service.updateOperador({ id: ids.luis, nombres: 'Luisa' } as any, ids.supR2, coordinador('supR2'))).rejects.toThrow(/tu zona/);
+      await expect(service.updateOperador({ id: ids.luis, agenciaId: a3.id, motivo: 'x' } as any, ids.supR1, coordinador('supR1'))).rejects.toThrow(/alcance/);
+      await service.updateOperador({ id: ids.luis, nivel: 'SENIOR' } as any, ids.supR1, coordinador('supR1'));
+      expect((await env.prisma.user.findUniqueOrThrow({ where: { id: ids.luis } })).nivel).toBe('SENIOR');
+    });
+  });
+
   describe('editar una agencia', () => {
     it('el supervisor solo edita agencias de su región y no puede moverlas de región ni cambiar cliente o estado', async () => {
       await expect(service.updateAgencia({ id: a1.id, nombre: 'X' } as any, actores.supR2)).rejects.toThrow(/alcance/);

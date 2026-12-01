@@ -17,7 +17,7 @@ describe('Gestión de Lavadores: permisos por botón (base real)', () => {
   let admin: any;
 
   /** Quien llama, con exactamente estos permisos. */
-  const con = (...capacidades: string[]) => ({ id: admin.id, role: { namerol: 'ROL_DE_PRUEBA', capacidades } });
+  const con = (...capacidades: string[]) => ({ id: admin.id, role: { namerol: 'ROL_DE_PRUEBA', ambito: 'GLOBAL', capacidades } });
   const bahiaActual = async (usuarioId: string) =>
     (await env.prisma.bahiaOperador.findFirst({ where: { operadorId: usuarioId, activo: true } }))?.bahiaId ?? null;
 

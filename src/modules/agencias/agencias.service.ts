@@ -229,6 +229,20 @@ export class AgenciasService {
     }
   }
 
+  /** El líder que se asigna debe existir, estar activo, tener rol de líder y estar en la zona de quien lo asigna. Vacío = quitar el líder. */
+  private async asegurarLiderAsignable(actor: any, liderId?: string | null): Promise<void> {
+    if (!liderId || ['0', 'null', 'undefined'].includes(liderId)) return;
+    const lider = await this.prisma.user.findFirst({
+      where: { AND: [{ id: liderId }, this.whereUsuariosPorAlcance(actor) as any] },
+      select: { estado: true, role: { select: { namerol: true, capacidades: true } } },
+    });
+    if (!lider) throw new ForbiddenException('Esa persona no existe o está fuera de tu zona.');
+    if (lider.estado !== 1) throw new BadRequestException('No se puede asignar un usuario inactivo como líder.');
+    if (!funcionesDeRol(lider.role?.capacidades, lider.role?.namerol).has(FUNCION.LIDER)) {
+      throw new BadRequestException('Esa persona no tiene el rol de líder.');
+    }
+  }
+
   /** Carga la bahía con su agencia y valida que esté dentro del alcance del usuario. */
   private async bahiaEnAlcance(user: any, bahiaId: string) {
     // Llamadas internas (sin usuario) no se validan; la API siempre pasa el usuario.
@@ -1415,9 +1429,14 @@ export class AgenciasService {
       if ((d.numeroBahias !== undefined || d.maxLavadoresPorBahia !== undefined || d.permiteVariasOtPorBahia !== undefined) && !tienePermiso(user, 'agencias.editar')) {
         throw new ForbiddenException('Cambiar la cantidad de bahías de una agencia es solo para administradores.');
       }
-      if ((d.gerenteId !== undefined || d.liderOperadorId !== undefined) && !tienePermiso(user, 'usuarios.gestionar')) {
-        throw new ForbiddenException('Asignar el aprobador o el líder de una agencia es solo para administradores.');
+      if (d.gerenteId !== undefined && !tienePermiso(user, 'usuarios.gestionar')) {
+        throw new ForbiddenException('Asignar el aprobador de una agencia es solo para administradores.');
       }
+      if (d.liderOperadorId !== undefined && !tieneAlgunPermiso(user, ['usuarios.gestionar', 'agencias.lideres.asignar'])) {
+        throw new ForbiddenException('Asignar el líder de una agencia es solo para quien tiene ese permiso.');
+      }
+      // Quien no es administrador solo pone como líder a un líder de su zona: no puede mover a cualquier usuario a una agencia.
+      if (!this.esAdmin(user)) await this.asegurarLiderAsignable(user, d.liderOperadorId);
       if (d.estado !== undefined && !tienePermiso(user, 'agencias.estado')) {
         throw new ForbiddenException('Activar o desactivar una agencia es solo para administradores.');
       }
@@ -3476,6 +3495,8 @@ export class AgenciasService {
     if (!agencia) {
       throw new NotFoundException(`Agencia "${dto.agenciaId}" no encontrada`);
     }
+    // Se registra solo en una agencia de la propia zona (un coordinador regional no registra en otra región).
+    if (actor) this.asegurarAgencia(actor, agencia);
 
     const rolTarget = (dto.rol || 'LAVADOR').trim();
     let role = await this.prisma.role.findFirst({
@@ -3600,6 +3621,10 @@ export class AgenciasService {
     if (user.role?.categoria && user.role.categoria !== 'OPERADOR') {
       throw new ForbiddenException('Desde Gestión de Lavadores solo se edita al personal operativo.');
     }
+    // Solo a personal de la propia zona.
+    if (actor && !(await this.prisma.user.findFirst({ where: { AND: [{ id: dto.id }, this.whereUsuariosPorAlcance(actor) as any] }, select: { id: true } }))) {
+      throw new ForbiddenException('Este lavador no pertenece a tu zona.');
+    }
 
     // Vacío = no tocar: quien no puede editar datos manda esos campos sin valor.
     const dataToUpdate: any = {};
@@ -3627,6 +3652,8 @@ export class AgenciasService {
         }
       });
       if (agencia) {
+        // Y solo se mueve a una agencia de la propia zona.
+        if (actor && agencia.id !== user.agenciaId) this.asegurarAgencia(actor, agencia);
         dataToUpdate.agenciaId = agencia.id;
       }
     }

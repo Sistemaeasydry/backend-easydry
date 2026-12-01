@@ -140,6 +140,10 @@ export const PAGINAS: readonly PaginaDef[] = [
     sub('agencias', 'aprobadores', 'Aprobadores', ['usuarios.ver'], [
       accion('agencias.aprobadores.asignar', 'Asignar o cambiar el aprobador de una agencia', [], { migrarSi: ['usuarios.gestionar'] }),
     ], ['usuarios.ver']),
+    // Líder de agencia: se puede dar sin dar el aprobador ni la gestión de usuarios (p. ej. al coordinador regional, solo dentro de su región).
+    sub('agencias', 'lideres', 'Líder de agencia', ['usuarios.ver'], [
+      accion('agencias.lideres.asignar', 'Asignar o cambiar el líder de una agencia', [], { migrarSi: ['__nunca__'] }),
+    ], ['__nunca__']),
   ]),
 
   // Con la página activa se ve todo del lavador: ficha, productividad, cédula, correo y teléfono (no hay casilla de lectura aparte).
