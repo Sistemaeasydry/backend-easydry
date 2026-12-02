@@ -1425,11 +1425,16 @@ export class ReportesService {
     return salida;
   }
 
+  /** Quien no es administrador ve en los reportes de informes solo lo suyo. */
+  private soloPropios(user: any): boolean {
+    return !tieneFuncion(user, FUNCION.ADMINISTRADOR);
+  }
+
   private async informes(ctx: Ctx): Promise<Bruta[]> {
     const desde = new Date(`${ctx.rango!.desde}T00:00:00Z`);
     const hasta = new Date(`${ctx.rango!.hasta}T00:00:00Z`);
     const filas = await this.prisma.informeInspeccion.findMany({
-      where: { deletedAt: null, agenciaId: { in: ctx.ids }, fecha: { gte: desde, lte: hasta }, ...(ctx.dto.estado ? { estado: ctx.dto.estado } : {}), AND: [whereBorradorPropio(ctx.user)] },
+      where: { deletedAt: null, agenciaId: { in: ctx.ids }, fecha: { gte: desde, lte: hasta }, ...(ctx.dto.estado ? { estado: ctx.dto.estado } : {}), AND: [whereBorradorPropio(ctx.user, this.soloPropios(ctx.user))] },
       include: { inspector: { select: { name: true, lastname: true } } },
       orderBy: [{ fecha: 'asc' }, { numero: 'asc' }],
     });
@@ -1453,7 +1458,7 @@ export class ReportesService {
         fecha: { gte: desde, lte: hasta },
         ...(ctx.dto.estado ? { estado: ctx.dto.estado } : {}),
         ...(ctx.dto.semaforo ? { semaforo: ctx.dto.semaforo } : {}),
-        AND: [whereBorrador5sPropio(ctx.user)],
+        AND: [whereBorrador5sPropio(ctx.user, tienePermiso(ctx.user, 'inspecciones.crear') && !tienePermiso(ctx.user, 'inspecciones.verificar') && !tieneFuncion(ctx.user, FUNCION.ADMINISTRADOR))],
       },
       include: { auditor: { select: { name: true, lastname: true } } },
       orderBy: [{ fecha: 'asc' }, { codigo: 'asc' }],

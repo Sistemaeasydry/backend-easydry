@@ -321,7 +321,7 @@ describe('auditorías (informes de inspección y 5S) — base real', () => {
 
     it('un informe guardado ya no cambia: ni el contenido, ni las firmas, ni el sello, ni se guarda otra vez', async () => {
       await expect(informes.update({ ...base(), id }, u.aprobador)).rejects.toThrow(/ya está guardado/);
-      await expect(informes.update({ ...base(), id }, u.supervisor)).rejects.toThrow(/ya está guardado/);
+      await expect(informes.update({ ...base(), id }, u.supervisor)).rejects.toThrow(/fuera de tu alcance/); // otro inspector ya no ve el informe
       await expect(informes.firmar({ informeId: id, tipo: 'RESPONSABLE', nombre: 'Otro', imagen: PNG }, u.aprobador)).rejects.toThrow(/guardado/);
       await expect(informes.validarSello({ informeId: id, password: PASS }, u.aprobador)).rejects.toThrow(/guardado/);
       await expect(informes.guardar(id, u.aprobador)).rejects.toThrow(/ya está guardado/);
@@ -390,16 +390,14 @@ describe('auditorías (informes de inspección y 5S) — base real', () => {
       expect(d.sello!.logo).toBe(PNG);
     });
 
-    it('ya guardado, el líder y el lavador de su agencia lo ven (solo lectura); el pulidor de otra agencia no', async () => {
-      for (const clave of ['lider', 'lavador']) {
-        const d = await informes.detail(id, u[clave]);
-        expect(d.estado).toBe('GUARDADO');
-        expect(Object.values(d.permisos).some(Boolean), clave).toBe(false);
+    it('ya guardado, solo lo ven su autor y los administradores: ni el líder, ni el lavador, ni el pulidor de otra agencia', async () => {
+      for (const clave of ['lider', 'lavador', 'pulidor']) {
+        await expect(informes.detail(id, u[clave]), clave).rejects.toThrow();
+        const ids = (await informes.list({ pageSize: 50 } as never, u[clave])).items.map((i: any) => i.id);
+        expect(ids, clave).not.toContain(id);
       }
-      await expect(informes.detail(id, u.pulidor)).rejects.toThrow();
-      const ids = (await informes.list({ pageSize: 50 } as never, u.lavador)).items.map((i: any) => i.id);
-      expect(ids).toEqual(expect.arrayContaining([id]));
-      expect(ids).toHaveLength(2);
+      const adm = (await informes.list({ pageSize: 50 } as never, u.admin)).items.map((i: any) => i.id);
+      expect(adm).toContain(id);
     });
 
     it('el seguimiento de un plan cambia su estado sin tocar el contenido guardado', async () => {
@@ -427,10 +425,11 @@ describe('auditorías (informes de inspección y 5S) — base real', () => {
 
     it('el resumen cuenta solo lo que el usuario ve', async () => {
       const r = await informes.resumen(u.lavador);
-      expect(r.total).toBe(2);
-      expect(r.guardados).toBe(2);
+      expect(r.total).toBe(0); // quien no elaboró informes no ve ninguno
       const sup = await informes.resumen(u.supervisor);
-      expect(sup.total).toBeGreaterThanOrEqual(2);
+      expect(sup.total).toBe(0); // quien elabora informes ve solo los suyos
+      const adm = await informes.resumen(u.admin);
+      expect(adm.total).toBeGreaterThanOrEqual(2);
     });
   });
 

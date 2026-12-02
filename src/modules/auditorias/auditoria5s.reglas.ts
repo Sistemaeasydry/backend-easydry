@@ -413,6 +413,7 @@ export function variacion(actual: number, anterior: number | null | undefined): 
 }
 
 /** Un borrador es privado: solo lo ve quien hizo la auditoría. Lo usan las auditorías y los reportes. */
-export const whereBorrador5sPropio = (user: { id?: unknown } | null | undefined) => ({
-  OR: [{ estado: { not: 'BORRADOR' } }, { auditorId: String(user?.id ?? '') }],
-});
+export const whereBorrador5sPropio = (user: { id?: unknown } | null | undefined, soloPropios = false) => {
+  const propio = { auditorId: String(user?.id ?? '') };
+  return soloPropios ? propio : { OR: [{ estado: { not: 'BORRADOR' } }, propio] };
+};

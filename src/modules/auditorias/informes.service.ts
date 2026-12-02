@@ -31,7 +31,6 @@ import { SellosService } from './sellos.service.js';
 import { CryptoService } from '../../common/crypto/crypto.service.js';
 import {
   CALIFICACIONES,
-  ESTADOS_RESULTADO,
   FIRMAS_INFORME,
   MAX_FIRMA_CARACTERES,
   TIPO_FIRMA_JEFE,
@@ -85,21 +84,22 @@ export class InformesInspeccionService {
   // ───────────────────────── Alcance y permisos sobre un informe ─────────────────────────
 
   /**
-   * Qué informes ve el usuario: los de su ámbito (país, región o agencia) que no estén eliminados. Un borrador solo lo ve quien
-   * lo elaboró, sea cual sea su rol. Quien no puede auditar (líder, lavador, pulidor) ve solo el resultado: los informes ya guardados.
+   * Qué informes ve el usuario: los de su ámbito (país, región o agencia) que no estén eliminados. Cualquier usuario ve solo los
+   * informes que él elaboró, borradores y guardados, sin importar su rol ni el permiso que tenga. Solo ADMIN y SUPER_ADMIN ven los
+   * guardados de todos dentro de su ámbito; un borrador lo ve únicamente quien lo elaboró.
    */
   private whereVisible(user: any): Record<string, unknown> {
     const alcance = resolverAlcance(user);
     return combinarWhere(
       { deletedAt: null },
       whereSobreAgencia(alcance, 'agenciaId', 'agencia'),
-      whereBorradorPropio(user),
-      this.soloResultado(user) ? { estado: { in: [...ESTADOS_RESULTADO] } } : undefined,
+      whereBorradorPropio(user, this.soloPropios(user)),
     );
   }
 
-  private soloResultado(user: any): boolean {
-    return !tienePermiso(user, 'informes.crear') && !tienePermiso(user, 'informes.administrar');
+  /** Todo usuario que no es administrador ve solo sus propios informes; el administrador revisa y aprueba los guardados de su ámbito. */
+  private soloPropios(user: any): boolean {
+    return !this.esAdmin(user);
   }
 
   private esAdmin(user: any): boolean {

@@ -10,6 +10,7 @@ import { buildDataGridResponse } from '../../common/dto/data-grid.dto.js';
 import { resolverAlcance, whereAgencias, whereSobreAgencia } from '../../common/permisos/alcance.js';
 import { rolDeUsuario } from '../../common/permisos/alias-roles.js';
 import { tienePermiso } from '../../common/permisos/capacidades.js';
+import { FUNCION, tieneFuncion } from '../../common/permisos/funciones.js';
 import { hoyEcuador } from '../retos/retos.reglas.js';
 import {
   CompararDto,
@@ -116,9 +117,14 @@ export class Auditoria5sService {
     return combinarWhere(
       { deletedAt: null },
       whereSobreAgencia(resolverAlcance(user), 'agenciaId', 'agencia'),
-      whereBorrador5sPropio(user),
+      whereBorrador5sPropio(user, this.soloPropios(user)),
       this.soloResultado(user) ? { estado: { in: [...ESTADOS_RESULTADO_5S] } } : undefined,
     );
+  }
+
+  /** Quien audita (sin verificar) y no es administrador ve solo sus auditorías, borradores y guardadas. Quien verifica necesita ver las ajenas para cerrar sus acciones. */
+  private soloPropios(user: any): boolean {
+    return tienePermiso(user, 'inspecciones.crear') && !tienePermiso(user, 'inspecciones.verificar') && !tieneFuncion(user, FUNCION.ADMINISTRADOR);
   }
 
   private soloResultado(user: any): boolean {
