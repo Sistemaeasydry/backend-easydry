@@ -648,7 +648,10 @@ export class MaquinariaService {
       throw new ConflictException(`Ya existe un equipo con el código ${dto.codigo}`);
     }
     if (await this.prisma.maquinaria.findFirst({ where: { codigosAnteriores: { has: dto.codigo } }, select: { id: true } })) {
-      throw new ConflictException(`El código ${dto.codigo} lo tuvo antes otro equipo: elige uno distinto.`);
+      if (await this.storage.maquinariaTieneArchivos(dto.codigo)) {
+        throw new ConflictException(`El código ${dto.codigo} lo tuvo antes otro equipo: elige uno distinto.`);
+      }
+      await this.liberarCodigoAnterior(dto.codigo);
     }
     if (dto.estadoOperativo === 'DE_BAJA') {
       throw new BadRequestException('Una máquina nueva no puede crearse dada de baja.');
@@ -804,8 +807,21 @@ export class MaquinariaService {
   private async validarCambioDeCodigo(m: { id: string }, nuevo: string) {
     const repetido = await this.prisma.maquinaria.findUnique({ where: { codigo: nuevo }, select: { id: true } });
     if (repetido) throw new ConflictException(`Ya existe un equipo con el código ${nuevo}.`);
-    const loTuvoOtra = await this.prisma.maquinaria.findFirst({ where: { codigosAnteriores: { has: nuevo }, NOT: { id: m.id } }, select: { id: true } });
-    if (loTuvoOtra) throw new ConflictException(`El código ${nuevo} lo tuvo antes otro equipo: elige uno distinto.`);
+    const loTuvoOtra = await this.prisma.maquinaria.findFirst({ where: { codigosAnteriores: { has: nuevo }, NOT: { id: m.id } }, select: { id: true, codigosAnteriores: true } });
+    if (!loTuvoOtra) return;
+    // Solo está reservado si dejó archivos en su carpeta; si quedó vacía (un código de prueba), se libera.
+    if (await this.storage.maquinariaTieneArchivos(nuevo)) {
+      throw new ConflictException(`El código ${nuevo} lo tuvo antes otro equipo: elige uno distinto.`);
+    }
+    await this.liberarCodigoAnterior(nuevo);
+  }
+
+  /** Quita un código de la lista de «anteriores» de todas las máquinas (su carpeta está vacía). */
+  private async liberarCodigoAnterior(codigo: string) {
+    const tenedoras = await this.prisma.maquinaria.findMany({ where: { codigosAnteriores: { has: codigo } }, select: { id: true, codigosAnteriores: true } });
+    for (const t of tenedoras) {
+      await this.prisma.maquinaria.update({ where: { id: t.id }, data: { codigosAnteriores: t.codigosAnteriores.filter((c) => c !== codigo) } });
+    }
   }
 
   /** Activar / desactivar (desactivar equivale a dar de baja). Siempre queda quién, cuándo y por qué. */

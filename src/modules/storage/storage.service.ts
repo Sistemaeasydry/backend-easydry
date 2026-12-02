@@ -710,6 +710,19 @@ export class StorageService implements OnModuleInit {
     return `maquinaria/${this.safeSegment(codigo, 'equipo')}/`;
   }
 
+  /** ¿Hay al menos un archivo en la carpeta de este código de máquina? Si no se puede comprobar, se asume que sí (lo seguro). */
+  public async maquinariaTieneArchivos(codigo: string): Promise<boolean> {
+    try {
+      const listed = await this.s3Client.send(
+        new ListObjectsV2Command({ Bucket: this.bucketName, Prefix: this.maquinariaPrefix(codigo), MaxKeys: 1 }),
+      );
+      return (listed.KeyCount ?? listed.Contents?.length ?? 0) > 0;
+    } catch (error) {
+      this.logger.warn(`No se pudo comprobar la carpeta de ${codigo}`, error as Error);
+      return true;
+    }
+  }
+
   /** Extrae la clave S3 de una URL pública administrada por este servicio (o de una clave cruda). */
   public keyFromUrl(rawUrl: string): string | null {
     const url = String(rawUrl || '').trim();

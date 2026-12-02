@@ -72,6 +72,7 @@ function build(prismaOver: Record<string, unknown> = {}) {
   };
   const storage = {
     maquinariaPrefix: (c: string) => `maquinaria/${c.toLowerCase()}/`,
+    maquinariaTieneArchivos: vi.fn().mockResolvedValue(true),
     generarVariantes: vi.fn().mockResolvedValue(undefined),
     inspectEvidence: vi.fn(async (url: string) =>
       url.endsWith('.pdf')
@@ -442,6 +443,18 @@ describe('MaquinariaService — reglas de trazabilidad', () => {
         const evento = (tx.maquinariaEvento?.create ?? tx.maquinariaEvento?.createMany)?.mock?.calls?.at(-1)?.[0];
         if (evento) expect(JSON.stringify(evento)).toContain('SIN-COD-001');
       }
+    });
+
+    it('deja usar un código que tuvo otro equipo si su carpeta quedó vacía (código de prueba) y lo libera', async () => {
+      const { service, prisma, storage } = build();
+      prisma.maquinaria.findUniqueOrThrow.mockResolvedValue({ ...maquina(), codigo: 'SIN-COD-001', fotoUrl: null, fichaTecnicaUrl: null });
+      prisma.maquinaria.findUnique.mockImplementation(async ({ where }: any) => (where.codigo === 'A060' ? null : maquina()));
+      prisma.maquinaria.findFirst.mockResolvedValue({ id: 'otra', codigosAnteriores: ['A060'] });
+      prisma.maquinaria.findMany = vi.fn().mockResolvedValue([{ id: 'otra', codigosAnteriores: ['A060'] }]);
+      prisma.maquinaria.update = vi.fn().mockResolvedValue({});
+      storage.maquinariaTieneArchivos.mockResolvedValue(false);
+      await service.update({ id: 'm1', codigo: 'A060' } as never, admin);
+      expect(prisma.maquinaria.update).toHaveBeenCalledWith({ where: { id: 'otra' }, data: { codigosAnteriores: [] } });
     });
 
     it('no deja usar un código que tuvo antes otro equipo', async () => {
