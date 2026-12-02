@@ -1158,7 +1158,8 @@ export class StorageService implements OnModuleInit {
     if (alcance.tipo === 'GLOBAL') return true;
     if (!this.prisma) return false;
     const maquina = await this.prisma.maquinaria.findFirst({
-      where: { codigo: { equals: String(segmento || ''), mode: 'insensitive' } },
+      // También por los códigos que tuvo: sus archivos siguen en la carpeta del código anterior.
+      where: { OR: [{ codigo: { equals: String(segmento || ''), mode: 'insensitive' } }, { codigosAnteriores: { has: String(segmento || '').toUpperCase() } }] },
       select: { agenciaId: true, operadorAsignadoId: true, agencia: { select: { regionId: true } } },
     });
     if (!maquina) return true;

@@ -647,6 +647,9 @@ export class MaquinariaService {
     if (existing) {
       throw new ConflictException(`Ya existe un equipo con el código ${dto.codigo}`);
     }
+    if (await this.prisma.maquinaria.findFirst({ where: { codigosAnteriores: { has: dto.codigo } }, select: { id: true } })) {
+      throw new ConflictException(`El código ${dto.codigo} lo tuvo antes otro equipo: elige uno distinto.`);
+    }
     if (dto.estadoOperativo === 'DE_BAJA') {
       throw new BadRequestException('Una máquina nueva no puede crearse dada de baja.');
     }
@@ -739,7 +742,8 @@ export class MaquinariaService {
 
     const { id, agenciaId: _a, bahiaId: _b, codigo: codigoPedido, ...cambiosDto } = dto;
     const cambios = this.diff(actual as unknown as Record<string, unknown>, cambiosDto, MaquinariaService.CAMPOS_EDITABLES);
-    // El código se puede corregir (por ejemplo el provisional «SIN-COD-001» de la carga de Excel) mientras no haya archivos en su carpeta.
+    // El código se puede corregir (por ejemplo el provisional «SIN-COD-001» de la carga de Excel) aunque ya tenga archivos: el cambio queda en la
+    // línea de tiempo (antes y después) y el código anterior se conserva, porque sus archivos siguen en la carpeta de ese código.
     let codigoNuevo: string | null = null;
     if (codigoPedido !== undefined) {
       const c = codigoPedido.trim().toUpperCase().replace(/\s+/g, '-');
@@ -771,7 +775,11 @@ export class MaquinariaService {
       if (campo === 'codigo') continue;
       (data as Record<string, unknown>)[campo] = (cambiosDto as Record<string, unknown>)[campo];
     }
-    if (codigoNuevo) data.codigo = codigoNuevo;
+    if (codigoNuevo) {
+      data.codigo = codigoNuevo;
+      // El código nuevo deja de ser «anterior» si la máquina vuelve a él; el que tenía hasta ahora se conserva.
+      data.codigosAnteriores = [...new Set([...(actual.codigosAnteriores ?? []).filter((c) => c !== codigoNuevo), actual.codigo])];
+    }
 
     const updated = await this.prisma.$transaction(async (tx) => {
       const u = await tx.maquinaria.update({
@@ -790,20 +798,14 @@ export class MaquinariaService {
   }
 
   /**
-   * Un código nuevo debe ser único y la máquina no puede tener fotos, ficha técnica ni evidencias: esos archivos se guardan en la
-   * carpeta del código y cambiarlo los dejaría huérfanos.
+   * Un código nuevo debe ser único: no lo usa otro equipo ni lo tuvo otro (sus archivos siguen en esa carpeta). Si la máquina ya tiene fotos,
+   * ficha o evidencias, el cambio se permite: el código anterior se conserva para encontrarlas.
    */
-  private async validarCambioDeCodigo(m: { id: string; codigo: string; fotoUrl: string | null; fichaTecnicaUrl: string | null }, nuevo: string) {
+  private async validarCambioDeCodigo(m: { id: string }, nuevo: string) {
     const repetido = await this.prisma.maquinaria.findUnique({ where: { codigo: nuevo }, select: { id: true } });
     if (repetido) throw new ConflictException(`Ya existe un equipo con el código ${nuevo}.`);
-    const [evIncidentes, evMantenimientos, limpiezas] = await Promise.all([
-      this.prisma.evidenciaIncidente.count({ where: { incidente: { maquinariaId: m.id } } }),
-      this.prisma.evidenciaMantenimiento.count({ where: { mantenimiento: { maquinariaId: m.id } } }),
-      this.prisma.limpiezaMaquinaria.count({ where: { maquinariaId: m.id, NOT: { fotos: { isEmpty: true } } } }),
-    ]);
-    if (m.fotoUrl || m.fichaTecnicaUrl || evIncidentes || evMantenimientos || limpiezas) {
-      throw new ConflictException(`La máquina ${m.codigo} ya tiene fotos, ficha técnica o evidencias guardadas con ese código: no se puede cambiar.`);
-    }
+    const loTuvoOtra = await this.prisma.maquinaria.findFirst({ where: { codigosAnteriores: { has: nuevo }, NOT: { id: m.id } }, select: { id: true } });
+    if (loTuvoOtra) throw new ConflictException(`El código ${nuevo} lo tuvo antes otro equipo: elige uno distinto.`);
   }
 
   /** Activar / desactivar (desactivar equivale a dar de baja). Siempre queda quién, cuándo y por qué. */

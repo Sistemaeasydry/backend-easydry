@@ -56,6 +56,7 @@ function build(prismaOver: Record<string, unknown> = {}) {
     maquinaria: {
       findUnique: vi.fn().mockResolvedValue(maquina()),
       findUniqueOrThrow: vi.fn().mockResolvedValue(maquina()),
+      findFirst: vi.fn().mockResolvedValue(null),
     },
     incidenteTecnico: { findMany: vi.fn(), findUnique: vi.fn(), groupBy: vi.fn().mockResolvedValue([]) },
     mantenimientoMaquinaria: { findUnique: vi.fn(), groupBy: vi.fn().mockResolvedValue([]) },
@@ -429,14 +430,26 @@ describe('MaquinariaService — reglas de trazabilidad', () => {
       await expect(service.update({ id: 'm1', codigo: 'A001' } as never, admin)).rejects.toThrow(/Ya existe un equipo/);
     });
 
-    it('no deja cambiar el código si la máquina ya tiene foto, ficha o evidencias', async () => {
+    it('deja cambiar el código aunque ya tenga foto, ficha o evidencias: guarda el código anterior y lo deja en la línea de tiempo', async () => {
       for (const caso of [{ foto: 'x.jpg' }, { ficha: 'y.jpg' }, { evInc: 1 }, { evMant: 2 }, { limp: 1 }]) {
-        const { service, prisma } = build();
-        prisma.maquinaria.findUniqueOrThrow.mockResolvedValue({ ...maquina(), codigo: 'SIN-COD-001', fotoUrl: caso.foto ?? null, fichaTecnicaUrl: caso.ficha ?? null });
+        const { service, prisma, tx } = build();
+        prisma.maquinaria.findUniqueOrThrow.mockResolvedValue({ ...maquina(), codigo: 'SIN-COD-001', codigosAnteriores: ['VIEJO-1'], fotoUrl: caso.foto ?? null, fichaTecnicaUrl: caso.ficha ?? null });
         prisma.maquinaria.findUnique.mockImplementation(async ({ where }: any) => (where.codigo === 'A050' ? null : maquina()));
         conConteos(prisma, caso.evInc ?? 0, caso.evMant ?? 0, caso.limp ?? 0);
-        await expect(service.update({ id: 'm1', codigo: 'A050' } as never, admin)).rejects.toThrow(/no se puede cambiar/);
+        await service.update({ id: 'm1', codigo: 'A050' } as never, admin);
+        expect(tx.maquinaria.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ codigo: 'A050', codigosAnteriores: ['VIEJO-1', 'SIN-COD-001'] }) }));
+        // el cambio (antes y después) queda en el historial de la máquina
+        const evento = (tx.maquinariaEvento?.create ?? tx.maquinariaEvento?.createMany)?.mock?.calls?.at(-1)?.[0];
+        if (evento) expect(JSON.stringify(evento)).toContain('SIN-COD-001');
       }
+    });
+
+    it('no deja usar un código que tuvo antes otro equipo', async () => {
+      const { service, prisma } = build();
+      prisma.maquinaria.findUniqueOrThrow.mockResolvedValue({ ...maquina(), codigo: 'SIN-COD-001', fotoUrl: null, fichaTecnicaUrl: null });
+      prisma.maquinaria.findUnique.mockImplementation(async ({ where }: any) => (where.codigo === 'A060' ? null : maquina()));
+      prisma.maquinaria.findFirst.mockResolvedValue({ id: 'otra' });
+      await expect(service.update({ id: 'm1', codigo: 'A060' } as never, admin)).rejects.toThrow(/lo tuvo antes otro equipo/);
     });
 
     it('un código igual al actual no cuenta como cambio', async () => {

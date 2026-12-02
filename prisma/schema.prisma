@@ -1126,6 +1126,8 @@ model EvidenciaServicio {
 model Maquinaria {
   id              String  @id @default(uuid())
   codigo          String  @unique // e.g. "HIDRO-001", "ASPIR-004", "COMP-002"
+  /// Códigos que tuvo antes. Sus fotos, ficha y evidencias siguen en la carpeta del código viejo: sirven para reconocer la máquina y su alcance.
+  codigosAnteriores String[] @default([])
   nombre          String
   tipo            String // "HIDROLAVADORA", "ASPIRADORA", "COMPRESOR", "ESPUMADORA", "PULIDORA"
   marca           String?
