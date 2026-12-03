@@ -79,16 +79,18 @@ describe('numeración y guardado', () => {
   });
 
   const TODAS = ['RESPONSABLE', 'JEFE_TALLER', 'LIDER_BAHIA', 'RECEPCION'];
-  const completo = { asunto: 'Visita mensual', destinatarioNombre: 'Jefe', desarrollo: 'Todo en orden', novedades: 0, calificacion: 'BUENO', selloValidado: true, firmadas: TODAS };
+  const completo = { asunto: 'Visita mensual', destinatarioNombre: 'Jefe', novedades: 1, calificacion: 'BUENO', selloValidado: true, firmadas: TODAS };
 
   it('para guardar exige destinatario, asunto, contenido, calificación, sello validado y las 4 firmas', () => {
     expect(faltantesParaGuardar(completo)).toEqual([]);
-    expect(faltantesParaGuardar({ ...completo, desarrollo: '', novedades: 2 })).toEqual([]);
-    expect(faltantesParaGuardar({ ...completo, desarrollo: '', novedades: 0 })).toHaveLength(1);
+    expect(faltantesParaGuardar({ ...completo, novedades: 2 })).toEqual([]);
+    expect(faltantesParaGuardar({ ...completo, novedades: 0 })).toEqual(['al menos una novedad']);
+    // Un borrador anterior con solo el texto general sigue pudiendo guardarse.
+    expect(faltantesParaGuardar({ ...completo, novedades: 0, desarrollo: 'Texto anterior' })).toEqual([]);
     expect(faltantesParaGuardar({ ...completo, calificacion: null })).toHaveLength(1);
     expect(faltantesParaGuardar({ ...completo, requiereSello: true, selloValidado: false })).toEqual(['el sello del jefe de taller con su contraseña']);
     expect(faltantesParaGuardar({ ...completo, firmadas: ['RESPONSABLE', 'JEFE_TALLER'] })).toEqual(['la firma de líder de bahía']);
-    expect(faltantesParaGuardar({ asunto: ' ', destinatarioNombre: '', desarrollo: '', novedades: 0, calificacion: null, selloValidado: false, requiereSello: true, firmadas: [] })).toHaveLength(8);
+    expect(faltantesParaGuardar({ asunto: ' ', destinatarioNombre: '', novedades: 0, calificacion: null, selloValidado: false, requiereSello: true, firmadas: [] })).toHaveLength(8);
     // La recepción no se firma al guardar: la firma un Admin o Super Admin al aprobar.
     expect(faltantesParaGuardar({ ...completo, firmadas: ['RESPONSABLE', 'JEFE_TALLER', 'LIDER_BAHIA'] })).toEqual([]);
   });

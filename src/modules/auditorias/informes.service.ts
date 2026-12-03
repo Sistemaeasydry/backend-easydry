@@ -466,9 +466,10 @@ export class InformesInspeccionService {
       tipoInspeccion: i.tipoInspeccion,
       asunto: i.asunto,
       antecedentes: i.antecedentes,
-      desarrollo: i.desarrollo,
-      actividadesGeneral: i.actividadesGeneral,
-      planesGeneral: i.planesGeneral,
+      // Texto general de informes anteriores: ya no se escribe, pero se conserva y se muestra tal cual.
+      desarrollo: i.desarrollo ?? '',
+      actividadesGeneral: i.actividadesGeneral ?? '',
+      planesGeneral: i.planesGeneral ?? '',
       observacionesJefeTaller: i.observacionesJefeTaller,
       calificacion: i.calificacion,
       calificadoPorNombre: i.calificadoPorNombre,
@@ -639,9 +640,6 @@ export class InformesInspeccionService {
       ...(typeof dto.jefeTallerPresente === 'boolean' ? { jefeTallerPresente: dto.jefeTallerPresente } : {}),
       asunto: texto(dto.asunto),
       antecedentes: texto(dto.antecedentes),
-      desarrollo: texto(dto.desarrollo),
-      actividadesGeneral: texto(dto.actividadesGeneral),
-      planesGeneral: texto(dto.planesGeneral),
       ...(puedeCalificar && dto.observacionesJefeTaller !== undefined ? { observacionesJefeTaller: texto(dto.observacionesJefeTaller) } : {}),
       ...(calificacionCambia
         ? { calificacion: calificacionNueva, calificadoPorId: user.id, calificadoPorNombre: nombreActor, calificadoEn: new Date() }

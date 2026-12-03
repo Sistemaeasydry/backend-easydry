@@ -110,7 +110,8 @@ export function estadoPlanEfectivo(plan: { estado: string }, _hoy?: Date): strin
 export function faltantesParaGuardar(i: {
   asunto: string;
   destinatarioNombre: string;
-  desarrollo: string;
+  /** Texto general de informes anteriores (ya no se escribe): en un borrador viejo sigue valiendo como contenido. */
+  desarrollo?: string | null;
   novedades: number;
   calificacion: string | null;
   selloValidado: boolean;
@@ -122,7 +123,7 @@ export function faltantesParaGuardar(i: {
   const faltan: string[] = [];
   if (!i.destinatarioNombre.trim()) faltan.push('el destinatario (PARA)');
   if (!i.asunto.trim()) faltan.push('el asunto');
-  if (!i.desarrollo.trim() && i.novedades === 0) faltan.push('el desarrollo o al menos una novedad');
+  if (i.novedades === 0 && !i.desarrollo?.trim()) faltan.push('al menos una novedad');
   if (!i.calificacion) faltan.push('la calificación del servicio');
   if (i.requiereSello && !i.selloValidado) faltan.push('el sello del jefe de taller con su contraseña');
   for (const f of FIRMAS_INFORME) {

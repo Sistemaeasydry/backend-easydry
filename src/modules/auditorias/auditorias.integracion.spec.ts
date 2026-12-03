@@ -103,7 +103,6 @@ describe('auditorías (informes de inspección y 5S) — base real', () => {
       destinatarioNombre: 'Jefe de taller de prueba',
       asunto: 'Visita mensual',
       antecedentes: 'Sin antecedentes',
-      desarrollo: 'Todo en orden',
       novedades: [{ titulo: 'Manguera rota', categoria: 'MAQUINARIA', fotos: [] }],
       actividades: [{ nombre: 'Revisión de bahías' }],
       planes: [{ problema: 'Cambiar manguera' }],
