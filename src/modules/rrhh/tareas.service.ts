@@ -146,17 +146,25 @@ export class TareasService {
    */
   async prepararFotosDeInforme(fotos: string[], user: any): Promise<Prisma.TareaAdjuntoCreateWithoutTareaInput[]> {
     const claves = [...new Set(fotos.map((f) => this.storage.keyFromUrl(f)))];
-    return Promise.all(
-      claves.map(async (clave, i) => {
+    const resultado: Prisma.TareaAdjuntoCreateWithoutTareaInput[] = new Array(claves.length);
+    // Cada foto son dos consultas al almacenamiento: con decenas de fotos, lanzarlas todas a la vez satura la conexión y el
+    // guardado se queda esperando. Se revisan de a pocas, y el primer error corta el resto.
+    let siguiente = 0;
+    const trabajador = async () => {
+      while (siguiente < claves.length) {
+        const i = siguiente++;
+        const clave = claves[i];
         const agencia = /^agencias\/([^/]+)\/auditorias\/informes\//i.exec(clave ?? '')?.[1];
         if (!clave || !agencia || clave.includes('..') || !(await this.storage.agenciaSegmentoEnAlcance(user, agencia))) {
           throw new BadRequestException('Una foto de un plan de acción no es una evidencia de informes a tu alcance.');
         }
         const ins = await this.storage.inspectEvidence(clave, { prefix: 'agencias/', sinLimiteDuracion: true });
         const extension = ins.key.split('.').pop()!.toLowerCase();
-        return { etapa: 'ASIGNACION', key: ins.key, nombre: `Foto ${i + 1}.${extension}`, mime: ins.mimeType, tamanioBytes: ins.sizeBytes, tipo: ins.kind, subidoPorId: String(user.id) };
-      }),
-    );
+        resultado[i] = { etapa: 'ASIGNACION', key: ins.key, nombre: `Foto ${i + 1}.${extension}`, mime: ins.mimeType, tamanioBytes: ins.sizeBytes, tipo: ins.kind, subidoPorId: String(user.id) };
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, claves.length) }, trabajador));
+    return resultado;
   }
 
   // ───────────────────────── Presentación ─────────────────────────

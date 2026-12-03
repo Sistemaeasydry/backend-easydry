@@ -66,6 +66,9 @@ const lista = (a: string[] | undefined | null): string[] => (a ?? []).map((x) =>
 const sinCambios = (previa: object, nuevo: Record<string, unknown>): boolean =>
   Object.entries(nuevo).every(([campo, valor]) => JSON.stringify((previa as Record<string, unknown>)[campo]) === JSON.stringify(valor));
 
+/** Guardar un informe con muchas novedades, fotos y firmas supera los 5 s que Prisma da por defecto a una transacción. */
+const TX_OPCIONES = { timeout: 30_000, maxWait: 10_000 };
+
 @Injectable()
 export class InformesInspeccionService {
   constructor(
@@ -564,7 +567,7 @@ export class InformesInspeccionService {
           await this.registrar(tx, informe.id, user, 'CREADO', null, 'BORRADOR', `Informe ${numero} creado para ${agencia.nombre}.`);
           if (informe.calificacion) await this.registrar(tx, informe.id, user, 'CALIFICADO', null, null, `Calificación: ${informe.calificacion}.`);
           return informe.id;
-        });
+        }, TX_OPCIONES);
         return this.detail(creado, user);
       } catch (e) {
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002' && intento < 4) continue; // otro informe tomó el número
@@ -610,7 +613,7 @@ export class InformesInspeccionService {
       await this.anularFirmasDesactualizadas(tx, actual.id, user);
       const calificacionCambio = dto.calificacion && dto.calificacion !== actual.calificacion && tienePermiso(user, 'informes.firmar');
       if (calificacionCambio) await this.registrar(tx, actual.id, user, 'CALIFICADO', null, null, `Calificación: ${dto.calificacion}.`);
-    });
+    }, TX_OPCIONES);
     return this.detail(actual.id, user);
   }
 
@@ -885,7 +888,7 @@ export class InformesInspeccionService {
         update: datos,
       });
       await this.registrar(tx, informe.id, user, 'FIRMADO', null, null, `Firma de ${def.nombre.toLowerCase()}: ${nombre}.`);
-    });
+    }, TX_OPCIONES);
     return this.detail(informe.id, user);
   }
 
@@ -941,7 +944,7 @@ export class InformesInspeccionService {
       if (r.count === 0) throw new ConflictException('El informe cambió mientras lo procesabas. Actualiza e inténtalo de nuevo.');
       await this.registrar(tx, informe.id, user, accion, informe.estado, nuevo, detalle);
       await enTransaccion?.(tx);
-    });
+    }, TX_OPCIONES);
   }
 
   // ───────────────────────── Usuarios adjuntos ─────────────────────────

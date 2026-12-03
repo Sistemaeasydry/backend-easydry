@@ -247,6 +247,8 @@ export class StorageService implements OnModuleInit {
       region,
       followRegionRedirects: true,
       ...(accessKeyId && secretAccessKey
+      // Sin límites, una conexión a S3 atascada deja colgada la petición del usuario (p. ej. al guardar un informe con muchas fotos).
+      requestHandler: { connectionTimeout: 5_000, requestTimeout: 30_000 },
         ? { credentials: { accessKeyId, secretAccessKey } }
         : {}),
       ...(endpoint ? { endpoint, forcePathStyle: true } : {}),
