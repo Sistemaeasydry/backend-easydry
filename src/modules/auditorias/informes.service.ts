@@ -197,7 +197,8 @@ export class InformesInspeccionService {
       columnas: columnasSimples({
         numero: 'numero',
         agencia: 'agencia.nombre',
-        fecha: 'fecha',
+        // La lista muestra fecha y hora de la visita: se ordena por ese mismo dato.
+        fecha: 'fechaVisita',
         responsable: 'inspector.name',
         destinatario: 'destinatarioNombre',
         asunto: 'asunto',
