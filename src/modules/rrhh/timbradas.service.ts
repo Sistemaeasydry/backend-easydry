@@ -273,7 +273,8 @@ export class TimbradasService {
     const { desde, hasta } = this.rango(dto);
     const alcance = resolverAlcance(user);
     const personas = await this.prisma.user.findMany({
-      where: { AND: [whereEquipoRrhh(user, alcance), ...(dto.userId ? [{ id: dto.userId }] : [])] } as any,
+      // Solo personal activo: quien ya no trabaja no sale en las listas ni se evalúa su horario.
+      where: { AND: [whereEquipoRrhh(user, alcance), { estado: 1 }, ...(dto.userId ? [{ id: dto.userId }] : [])] } as any,
       select: { id: true, name: true, lastname: true, nivel: true, createdAt: true, role: { select: { namerol: true, capacidades: true, categoria: true } } },
     });
     if (!personas.length) return { filas: [], personas: [], evaluacion: [] };

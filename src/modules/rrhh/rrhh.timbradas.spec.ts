@@ -284,6 +284,19 @@ describe('TimbradasService (base real)', () => {
     expect(new Set(soloUno.filas.map((f) => f.userId))).toEqual(new Set([ids.lavador]));
   });
 
+  it('equipo: una persona inactiva no sale en la lista ni en la evaluación', async () => {
+    const rango = { desde: '2031-03-01', hasta: '2031-03-31' };
+    await env.prisma.user.update({ where: { id: ids.lavadorSinUb }, data: { estado: 0 } });
+    try {
+      const r = await service.equipo(rango, actores.admin);
+      expect(r.personas.map((p) => p.id)).not.toContain(ids.lavadorSinUb);
+      expect(r.evaluacion.map((e: any) => e.userId ?? e.id)).not.toContain(ids.lavadorSinUb);
+      expect(r.personas.map((p) => p.id)).toContain(ids.lavador);
+    } finally {
+      await env.prisma.user.update({ where: { id: ids.lavadorSinUb }, data: { estado: 1 } });
+    }
+  });
+
   it('equipo: cada coordinación ve solo a su gente y a sí misma, no a todo el personal', async () => {
     const rango = { desde: '2031-03-01', hasta: '2031-03-31' };
     const de = async (clave: string) => new Set((await service.equipo(rango, actores[clave])).personas.map((p) => p.id));
