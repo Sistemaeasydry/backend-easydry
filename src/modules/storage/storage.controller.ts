@@ -14,6 +14,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { Throttle } from '@nestjs/throttler';
 import {
   ApiBearerAuth,
   ApiBody,
@@ -158,6 +159,8 @@ export class StorageController {
     );
   }
 
+  // Cada miniatura pide su URL: una pantalla con muchas fotos no debe agotar el cupo general de 120/min.
+  @Throttle({ default: { limit: 600, ttl: 60000 } })
   @SoloAutenticado()
   @Get('presigned-url')
   @ApiBearerAuth()
@@ -240,6 +243,7 @@ export class StorageController {
     return { url };
   }
 
+  @Throttle({ default: { limit: 600, ttl: 60000 } })
   @SoloAutenticado()
   @Get('contenido')
   @ApiBearerAuth()
