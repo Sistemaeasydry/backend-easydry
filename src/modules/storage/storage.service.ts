@@ -1215,7 +1215,13 @@ export class StorageService implements OnModuleInit {
       where: { key: limpia },
       select: { tarea: { select: { asignadoAId: true, asignadoPorId: true } } },
     });
-    if (!adjunto) return false;
+    if (!adjunto) {
+      // Imagen de un comunicado: la ve todo el personal.
+      if (await this.prisma.comunicadoRrhh.findFirst({ where: { imagenKey: limpia }, select: { id: true } })) return true;
+      // Respaldos y comprobantes de las solicitudes de RRHH: su solicitante y quien las gestiona.
+      const deSolicitud = await this.prisma.solicitudAdjunto.findFirst({ where: { key: limpia }, select: { solicitud: { select: { solicitanteId: true } } } });
+      return !!deSolicitud && (deSolicitud.solicitud.solicitanteId.toLowerCase() === yo || tienePermiso(user, 'solicitudes.gestionar'));
+    }
     const { tarea } = adjunto;
     return tarea.asignadoAId.toLowerCase() === yo || tarea.asignadoPorId.toLowerCase() === yo || tieneFuncion(user, FUNCION.ADMINISTRADOR);
   }

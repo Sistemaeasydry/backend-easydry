@@ -527,6 +527,6 @@ describe('personal de oficina (Contabilidad y Marketing)', () => {
     expect(r.capacidades).toEqual(expect.arrayContaining(['rrhh.timbrar', 'rrhh.tareas.propias', 'rrhh.timbrada.obligatoria']));
     expect(r.capacidades).not.toEqual(expect.arrayContaining(['rrhh.tareas.asignar']));
     expect(r.capacidades).not.toEqual(expect.arrayContaining(['rrhh.timbradas.ver']));
-    expect(modulosDeCapacidades(r.capacidades, n).sort()).toEqual(['notificaciones', 'perfil', 'rrhh/tareas', 'rrhh/timbradas']);
+    expect(modulosDeCapacidades(r.capacidades, n).sort()).toEqual(['notificaciones', 'perfil', 'rrhh/comunicaciones', 'rrhh/solicitudes', 'rrhh/tareas', 'rrhh/timbradas']);
   });
 });

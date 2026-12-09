@@ -139,6 +139,8 @@ export const CATALOGO_PERMISOS = [
   def('RRHH', 'rrhh.ubicaciones.gestionar', 'Configurar ubicación de agencias y bodegas', 'Fijar la ubicación de cada agencia y bodega contra la que se valida la timbrada (el radio es fijo por canal).'),
   def('RRHH', 'rrhh.ubicaciones.quitar', 'Quitar ubicación de agencias y bodegas', 'Quitar la ubicación guardada de una agencia o bodega. Mientras no tenga ubicación, su personal no puede timbrar.'),
   def('RRHH', 'rrhh.horarios.gestionar', 'Editar horarios y ajustes de timbrada', 'Editar el horario semanal de cada persona y la tolerancia y la ventana de timbrada. Cada cambio rige desde mañana, exige un motivo y queda en el historial. Solo ADMIN y SUPER_ADMIN.'),
+  def('RRHH', 'comunicaciones.publicar', 'Publicar comunicaciones', 'Crear y eliminar las comunicaciones de RRHH, dirigidas a todo el personal o a personas elegidas. Verlas no necesita permiso: las ve todo el personal.'),
+  def('RRHH', 'solicitudes.gestionar', 'Gestionar solicitudes del personal', 'Ver las solicitudes de todo el personal (permisos, vacaciones, pago de vacaciones y adelantos), aprobarlas, rechazarlas y registrar el pago con su comprobante. Pedirlas no necesita permiso: cualquier persona pide las suyas.'),
   def('RRHH', 'dotaciones.ver', 'Ver dotaciones', 'Consultar productos, stock, planes y entregas de dotación (uniformes, EPP, etc.).'),
   def('RRHH', 'dotaciones.gestionar', 'Gestionar dotaciones', 'Crear categorías, productos y planes de dotación, y registrar ingresos de stock.'),
   def('RRHH', 'dotaciones.entregar', 'Registrar entregas de dotación', 'Confirmar una entrega con las cantidades entregadas y de 1 a 5 fotos de evidencia; descuenta el stock.'),

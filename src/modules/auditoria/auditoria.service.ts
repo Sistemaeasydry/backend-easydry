@@ -26,6 +26,8 @@ export const MODULOS_AUDITADOS: Readonly<Record<string, string>> = {
   'rrhh/tareas': 'Tareas de RRHH',
   'rrhh/timbradas': 'Timbradas y horarios',
   'rrhh/dotaciones': 'Dotaciones',
+  'rrhh/comunicaciones': 'Comunicados de RRHH',
+  'rrhh/solicitudes': 'Solicitudes de RRHH',
   usuarios: 'Usuarios y roles',
 };
 
@@ -102,7 +104,10 @@ export class AuditoriaService {
 
   /** Pantallas de la auditoría que el rol de este usuario puede ver: las que tiene activas. */
   modulosVisibles(user: any): string[] {
-    return modulosDeCapacidades(capacidadesDe(user), nombreRol(user)).filter((m) => m in MODULOS_AUDITADOS);
+    // Las comunicaciones las ve todo el personal, pero quién las publicó o borró solo lo ve quien también las publica.
+    const publica = tienePermiso(user, 'comunicaciones.publicar');
+    const gestiona = tienePermiso(user, 'solicitudes.gestionar');
+    return modulosDeCapacidades(capacidadesDe(user), nombreRol(user)).filter((m) => m in MODULOS_AUDITADOS && (m !== 'rrhh/comunicaciones' || publica) && (m !== 'rrhh/solicitudes' || gestiona));
   }
 
   private alcanceFila(user: any): AlcanceFila {

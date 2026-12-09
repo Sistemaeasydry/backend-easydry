@@ -313,3 +313,231 @@ export class ListarTareasDto {
   @IsUUID()
   asignadoAId?: string;
 }
+
+// ───────────────────────── Comunicaciones ─────────────────────────
+
+export class ListarComunicadosDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  pageSize?: number;
+}
+
+export class CrearComunicadoDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(160)
+  titulo!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(5000)
+  mensaje!: string;
+
+  /** true = todo el personal activo; false = solo las personas de `userIds`. */
+  @IsBoolean()
+  paraTodos!: boolean;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(2000)
+  @IsUUID('all', { each: true })
+  userIds?: string[];
+
+  /** Con `paraTodos` en false, también se puede dirigir por agencias, regiones o roles (se suman a las personas elegidas). */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsUUID('all', { each: true })
+  agenciaIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsUUID('all', { each: true })
+  regionIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  @MaxLength(60, { each: true })
+  roles?: string[];
+
+  /** Imagen opcional, ya subida a rrhh/tareas/<autor>/. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  imagenUrl?: string;
+}
+
+export class VistoComunicadosDto {
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsUUID('all', { each: true })
+  ids!: string[];
+}
+
+export class ComunicadoIdDto {
+  @IsUUID()
+  id!: string;
+}
+
+// ───────────────────────── Solicitudes ─────────────────────────
+
+export class CrearSolicitudDto {
+  @IsIn(['PERMISO', 'VACACIONES', 'PAGO_VACACIONES', 'ADELANTO'])
+  tipo!: 'PERMISO' | 'VACACIONES' | 'PAGO_VACACIONES' | 'ADELANTO';
+
+  /** Permiso: MEDICO | PERSONAL | CALAMIDAD | OTRO. */
+  @IsOptional()
+  @IsIn(['MEDICO', 'PERSONAL', 'CALAMIDAD', 'OTRO'])
+  permisoTipo?: 'MEDICO' | 'PERSONAL' | 'CALAMIDAD' | 'OTRO';
+
+  /** Permiso: fecha y hora ISO. Vacaciones: `YYYY-MM-DD`. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  desde?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  hasta?: string;
+
+  /** Pago de vacaciones: días que quiere cobrar. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(60)
+  dias?: number;
+
+  /** Adelanto: monto en dólares. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(50000)
+  monto?: number;
+
+  /** Motivo (permiso y adelanto) u observación (vacaciones y pago de vacaciones). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  motivo?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_ADJUNTOS)
+  @ValidateNested({ each: true })
+  @Type(() => AdjuntoTareaDto)
+  adjuntos?: AdjuntoTareaDto[];
+}
+
+export class ListarSolicitudesDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  pageSize?: number;
+
+  @IsOptional()
+  @IsIn(['PERMISO', 'VACACIONES', 'PAGO_VACACIONES', 'ADELANTO'])
+  tipo?: 'PERMISO' | 'VACACIONES' | 'PAGO_VACACIONES' | 'ADELANTO';
+
+  @IsOptional()
+  @IsIn(['PENDIENTE', 'APROBADA', 'PAGADA', 'RECHAZADA', 'CANCELADA'])
+  estado?: 'PENDIENTE' | 'APROBADA' | 'PAGADA' | 'RECHAZADA' | 'CANCELADA';
+
+  /** Bandejas de quien gestiona: las pendientes de resolver o las aprobadas por pagar. */
+  @IsOptional()
+  @IsIn(['PENDIENTES', 'POR_PAGAR'])
+  bandeja?: 'PENDIENTES' | 'POR_PAGAR';
+
+  @IsOptional()
+  @IsUUID()
+  userId?: string;
+
+  /** Texto que se busca en el nombre de la persona. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  q?: string;
+
+  /** Fechas (de envío) `YYYY-MM-DD`. */
+  @IsOptional()
+  @Matches(DIA)
+  desde?: string;
+
+  @IsOptional()
+  @Matches(DIA)
+  hasta?: string;
+}
+
+export class SolicitudIdDto {
+  @IsUUID()
+  id!: string;
+}
+
+export class AprobarSolicitudDto extends SolicitudIdDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  comentario?: string;
+
+  /** Adelanto (por defecto, lo pedido) y pago de vacaciones (obligatorio): lo que se aprueba pagar. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(50000)
+  montoAprobado?: number;
+
+  /** Permiso (obligatorio al aprobar): cómo se trata. */
+  @IsOptional()
+  @IsIn(['CON_CARGO_VACACIONES', 'RECUPERABLE', 'SIN_SUELDO'])
+  tratamiento?: 'CON_CARGO_VACACIONES' | 'RECUPERABLE' | 'SIN_SUELDO';
+}
+
+export class RechazarSolicitudDto extends SolicitudIdDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(1000)
+  motivo!: string;
+}
+
+export class PagarSolicitudDto extends SolicitudIdDto {
+  /** Día del pago `YYYY-MM-DD` (por defecto, hoy en Ecuador). */
+  @IsOptional()
+  @Matches(DIA)
+  fechaPago?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  nota?: string;
+
+  /** Foto o PDF del comprobante: al menos uno. */
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_ADJUNTOS)
+  @ValidateNested({ each: true })
+  @Type(() => AdjuntoTareaDto)
+  evidencias!: AdjuntoTareaDto[];
+}

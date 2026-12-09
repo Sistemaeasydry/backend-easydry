@@ -36,6 +36,12 @@ describe('todos los endpoints declaran su permiso (falla cerrado)', () => {
       'AuthController.cambiarPassword', 'AuthController.getMe', 'AuthController.updateProfile',
       // Las notificaciones son siempre del propio usuario (Q4: pantalla de cuenta, no se apaga por rol).
       'NotificationsController.list', 'NotificationsController.marcarLeida', 'NotificationsController.marcarTodasLeidas', 'NotificationsController.resumen',
+      // Las comunicaciones de RRHH las ve todo el personal, sin importar su rol.
+      'RrhhController.listarComunicados',
+      'RrhhController.pendientesComunicados',
+      'RrhhController.vistoComunicados',
+      // Cualquier persona pide, ve y cancela sus solicitudes de RRHH (el servicio comprueba que sean suyas).
+      'SolicitudesController.cancelar', 'SolicitudesController.crear', 'SolicitudesController.detalle', 'SolicitudesController.mias',
       // `contenido` entrega los bytes de una foto de auditoría tras las mismas comprobaciones que `getPresignedUrl`.
       'StorageController.contenido', 'StorageController.getPresignedUrl', 'StorageController.getUploadTicket', 'StorageController.uploadFile',
     ]);

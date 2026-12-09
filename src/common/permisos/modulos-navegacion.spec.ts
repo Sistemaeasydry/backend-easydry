@@ -9,7 +9,7 @@ const pantallas = (namerol: string) => {
 
 describe('pantallas derivadas de los permisos', () => {
   it('un permiso de lectura habilita su pantalla', () => {
-    expect(modulosDeCapacidades(['inventario.ver'])).toEqual(['notificaciones', 'inventario', 'perfil']);
+    expect(modulosDeCapacidades(['inventario.ver'])).toEqual(['notificaciones', 'inventario', 'rrhh/comunicaciones', 'rrhh/solicitudes', 'perfil']);
     expect(modulosDeCapacidades(['despachos.ver'])).toContain('envios');
     expect(modulosDeCapacidades(['limpiezas.ver'])).toContain('taller-tecnico');
   });
@@ -20,7 +20,7 @@ describe('pantallas derivadas de los permisos', () => {
   });
 
   it('el lavador solo ve sus resultados de auditoría (informes y 5S), sus notificaciones y su perfil', () => {
-    expect(pantallas('LAVADOR')).toEqual(['notificaciones', 'informes-inspeccion', 'auditorias-5s', 'rrhh/tareas', 'rrhh/timbradas', 'perfil']);
+    expect(pantallas('LAVADOR')).toEqual(['notificaciones', 'informes-inspeccion', 'auditorias-5s', 'rrhh/tareas', 'rrhh/timbradas', 'rrhh/comunicaciones', 'rrhh/solicitudes', 'perfil']);
   });
 
   it('SUPER_ADMIN ve todas las pantallas aunque sus permisos guardados estén vacíos', () => {
@@ -41,8 +41,8 @@ describe('pantallas derivadas de los permisos', () => {
   });
 
   it('pantallas de los roles oficiales', () => {
-    expect(pantallas('APROBADOR')).toEqual(['dashboard', 'notificaciones', 'configuracion/servicios', 'servicios', 'aprobaciones', 'reportes', 'rrhh/tareas', 'rrhh/timbradas', 'perfil']);
-    expect(pantallas('COORD_MANTENIMIENTO')).toEqual(['dashboard', 'notificaciones', 'configuracion/servicios', 'maquinaria', 'taller-tecnico', 'inventario', 'informes-inspeccion', 'auditorias-5s', 'rrhh/tareas', 'rrhh/timbradas', 'perfil']);
+    expect(pantallas('APROBADOR')).toEqual(['dashboard', 'notificaciones', 'configuracion/servicios', 'servicios', 'aprobaciones', 'reportes', 'rrhh/tareas', 'rrhh/timbradas', 'rrhh/comunicaciones', 'rrhh/solicitudes', 'perfil']);
+    expect(pantallas('COORD_MANTENIMIENTO')).toEqual(['dashboard', 'notificaciones', 'configuracion/servicios', 'maquinaria', 'taller-tecnico', 'inventario', 'informes-inspeccion', 'auditorias-5s', 'rrhh/tareas', 'rrhh/timbradas', 'rrhh/comunicaciones', 'rrhh/solicitudes', 'perfil']);
     // El líder (y su reemplazo), el pulidor y el lavador solo consultan sus informes y auditorías 5S.
     for (const rol of ['LIDER', 'BACKUP', 'PULIDOR', 'LAVADOR']) {
       expect(pantallas(rol), rol).toEqual(expect.arrayContaining(['informes-inspeccion', 'auditorias-5s']));
@@ -63,7 +63,7 @@ describe('pantallas derivadas de los permisos', () => {
 
   it('toda pantalla tiene al menos un permiso que la habilita, salvo las de cuenta', () => {
     for (const [m, permisos] of Object.entries(PERMISOS_POR_MODULO)) {
-      if (m === 'notificaciones' || m === 'perfil') expect(permisos).toBeNull();
+      if (m === 'notificaciones' || m === 'perfil' || m === 'rrhh/comunicaciones' || m === 'rrhh/solicitudes') expect(permisos).toBeNull();
       else expect(permisos!.length).toBeGreaterThan(0);
     }
   });

@@ -1,13 +1,18 @@
 import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
-import { Permiso } from '../../common/permisos/permisos.decorators.js';
+import { Permiso, SoloAutenticado } from '../../common/permisos/permisos.decorators.js';
 import { TimbradasService } from './timbradas.service.js';
 import { TareasService } from './tareas.service.js';
 import { HorariosService } from './horarios.service.js';
+import { ComunicadosService } from './comunicados.service.js';
 import { UbicacionesService } from './ubicaciones.service.js';
 import {
   CancelarTareaDto,
+  ComunicadoIdDto,
+  CrearComunicadoDto,
+  ListarComunicadosDto,
+  VistoComunicadosDto,
   CompletarTareaDto,
   ConsultarTimbradasDto,
   CrearTareaDto,
@@ -38,6 +43,9 @@ const PERMISOS_GUARDAR_UBICACION = ['rrhh.ubicaciones.gestionar', 'agencias.agen
 const PERMISOS_EDITAR_HORARIO = ['rrhh.horarios.gestionar', 'rrhh-timbradas.horarios.editar'];
 const PERMISOS_AJUSTE_HORARIO = ['rrhh.horarios.gestionar', 'rrhh-timbradas.horarios.ajustes'];
 
+/** Publicar comunicaciones: el permiso base o la casilla de la pantalla (ambas otorgan lo mismo). */
+const PERMISOS_PUBLICAR = ['comunicaciones.publicar', 'rrhh-comunicaciones.publicar'];
+
 @ApiTags('RRHH')
 @ApiBearerAuth()
 @Controller('rrhh')
@@ -47,7 +55,66 @@ export class RrhhController {
     private readonly tareas: TareasService,
     private readonly ubicaciones: UbicacionesService,
     private readonly horarios: HorariosService,
+    private readonly comunicados: ComunicadosService,
   ) {}
+
+  // ───────────────────────── Comunicaciones ─────────────────────────
+
+  @SoloAutenticado()
+  @Post('comunicados/list')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Comunicaciones de RRHH: las ve todo el personal' })
+  listarComunicados(@Body() dto: ListarComunicadosDto, @CurrentUser() user: any) {
+    return this.comunicados.listar(dto, user);
+  }
+
+  @SoloAutenticado()
+  @Post('comunicados/pendientes')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Comunicados que le llegan a la persona y cuyo aviso emergente aún no vio' })
+  pendientesComunicados(@CurrentUser() user: any) {
+    return this.comunicados.pendientes(user);
+  }
+
+  @SoloAutenticado()
+  @Post('comunicados/visto')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Marcar comunicados como vistos (ya no vuelven a salir como aviso emergente)' })
+  vistoComunicados(@Body() dto: VistoComunicadosDto, @CurrentUser() user: any) {
+    return this.comunicados.visto(dto.ids, user);
+  }
+
+  @Permiso(...PERMISOS_PUBLICAR)
+  @Post('comunicados/opciones')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Agencias, regiones y roles con los que se puede dirigir un comunicado' })
+  opcionesComunicados() {
+    return this.comunicados.opciones();
+  }
+
+  @Permiso(...PERMISOS_PUBLICAR)
+  @Post('comunicados/personal')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Personal activo al que se le puede dirigir un comunicado' })
+  personalComunicados(@CurrentUser() user: any) {
+    return this.comunicados.personal(user);
+  }
+
+  @Permiso(...PERMISOS_PUBLICAR)
+  @Post('comunicados/create')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Publicar un comunicado para todo el personal o para personas elegidas' })
+  crearComunicado(@Body() dto: CrearComunicadoDto, @CurrentUser() user: any) {
+    return this.comunicados.crear(dto, user);
+  }
+
+  @Permiso(...PERMISOS_PUBLICAR)
+  @Post('comunicados/delete')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Eliminar un comunicado' })
+  eliminarComunicado(@Body() dto: ComunicadoIdDto) {
+    return this.comunicados.eliminar(dto.id);
+  }
 
   // ───────────────────────── Ubicaciones ─────────────────────────
 

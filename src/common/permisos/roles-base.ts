@@ -469,6 +469,8 @@ const ROLES_ASIGNAN_TAREAS = ['SUPER_ADMIN', 'ADMIN', 'SUPERVISOR', 'COORD_COMER
 const ROLES_VEN_TIMBRADAS_EQUIPO = [...ROLES_ASIGNAN_TAREAS, 'LIDER', 'BACKUP'];
 const ROLES_CONFIGURAN_UBICACION = ['SUPER_ADMIN', 'ADMIN', 'TALENTO_HUMANO'];
 const ROLES_EDITAN_HORARIOS = ['SUPER_ADMIN', 'ADMIN', 'TALENTO_HUMANO'];
+const ROLES_PUBLICAN_COMUNICACIONES = ['SUPER_ADMIN', 'ADMIN', 'TALENTO_HUMANO'];
+const ROLES_GESTIONAN_SOLICITUDES = ['SUPER_ADMIN', 'ADMIN', 'TALENTO_HUMANO'];
 for (const rol of ROLES_BASE) {
   const quitar: CodigoPermiso[] = [
     ...(ROLES_TIMBRADA_VOLUNTARIA.includes(rol.namerol) ? p('rrhh.timbrada.obligatoria') : []),
@@ -482,6 +484,8 @@ for (const rol of ROLES_BASE) {
     ...(ROLES_VEN_TIMBRADAS_EQUIPO.includes(rol.namerol) ? p('rrhh.timbradas.ver') : []),
     ...(ROLES_CONFIGURAN_UBICACION.includes(rol.namerol) ? p('rrhh.ubicaciones.gestionar', 'rrhh.ubicaciones.quitar') : []),
     ...(ROLES_EDITAN_HORARIOS.includes(rol.namerol) ? p('rrhh.horarios.gestionar') : []),
+    ...(ROLES_PUBLICAN_COMUNICACIONES.includes(rol.namerol) ? p('comunicaciones.publicar') : []),
+    ...(ROLES_GESTIONAN_SOLICITUDES.includes(rol.namerol) ? p('solicitudes.gestionar') : []),
   ];
   rol.capacidades = [...new Set([...rol.capacidades.filter((c) => !quitar.includes(c)), ...extra])];
 }

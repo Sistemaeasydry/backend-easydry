@@ -73,7 +73,7 @@ export function moduloDeRuta(url: string): string | null {
     case 'sellos-jefe-taller':
       return 'configuracion/sellos';
     case 'rrhh':
-      return primero === 'tareas' ? 'rrhh/tareas' : 'rrhh/timbradas';
+      return primero === 'tareas' ? 'rrhh/tareas' : primero === 'comunicados' ? 'rrhh/comunicaciones' : primero === 'solicitudes' ? 'rrhh/solicitudes' : 'rrhh/timbradas';
     case 'dotaciones':
       return 'rrhh/dotaciones';
     default:

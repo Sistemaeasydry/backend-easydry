@@ -24,6 +24,8 @@
       "configuracion/sellos",
       "rrhh/tareas",
       "rrhh/timbradas",
+      "rrhh/comunicaciones",
+      "rrhh/solicitudes",
       "usuarios",
       "auditoria",
       "perfil"
@@ -281,7 +283,13 @@
       "auditoria.ver",
       "auditoria.exportar",
       "auditoria.bitacora",
-      "pagina.auditoria"
+      "pagina.auditoria",
+      "comunicaciones.publicar",
+      "pagina.rrhh-comunicaciones",
+      "rrhh-comunicaciones.publicar",
+      "solicitudes.gestionar",
+      "pagina.rrhh-solicitudes",
+      "rrhh-solicitudes.gestionar"
     ],
     "acciones": {
       "verTodasSucursales": true,
@@ -322,6 +330,8 @@
       "reportes",
       "rrhh/tareas",
       "rrhh/timbradas",
+      "rrhh/comunicaciones",
+      "rrhh/solicitudes",
       "perfil"
     ],
     "capacidades": [
@@ -412,6 +422,8 @@
       "auditorias-5s",
       "rrhh/tareas",
       "rrhh/timbradas",
+      "rrhh/comunicaciones",
+      "rrhh/solicitudes",
       "perfil"
     ],
     "capacidades": [
@@ -532,6 +544,8 @@
       "auditorias-5s",
       "rrhh/tareas",
       "rrhh/timbradas",
+      "rrhh/comunicaciones",
+      "rrhh/solicitudes",
       "perfil"
     ],
     "capacidades": [
@@ -675,6 +689,8 @@
       "auditorias-5s",
       "rrhh/tareas",
       "rrhh/timbradas",
+      "rrhh/comunicaciones",
+      "rrhh/solicitudes",
       "perfil"
     ],
     "capacidades": [
@@ -821,6 +837,8 @@
       "auditorias-5s",
       "rrhh/tareas",
       "rrhh/timbradas",
+      "rrhh/comunicaciones",
+      "rrhh/solicitudes",
       "perfil"
     ],
     "capacidades": [
@@ -964,6 +982,8 @@
       "auditorias-5s",
       "rrhh/tareas",
       "rrhh/timbradas",
+      "rrhh/comunicaciones",
+      "rrhh/solicitudes",
       "perfil"
     ],
     "capacidades": [
@@ -1103,6 +1123,8 @@
       "auditorias-5s",
       "rrhh/tareas",
       "rrhh/timbradas",
+      "rrhh/comunicaciones",
+      "rrhh/solicitudes",
       "perfil"
     ],
     "capacidades": [
@@ -1233,6 +1255,8 @@
       "auditorias-5s",
       "rrhh/tareas",
       "rrhh/timbradas",
+      "rrhh/comunicaciones",
+      "rrhh/solicitudes",
       "perfil"
     ],
     "capacidades": [
@@ -1373,6 +1397,8 @@
       "auditorias-5s",
       "rrhh/tareas",
       "rrhh/timbradas",
+      "rrhh/comunicaciones",
+      "rrhh/solicitudes",
       "perfil"
     ],
     "capacidades": [
@@ -1499,6 +1525,8 @@
       "auditorias-5s",
       "rrhh/tareas",
       "rrhh/timbradas",
+      "rrhh/comunicaciones",
+      "rrhh/solicitudes",
       "perfil"
     ],
     "capacidades": [
@@ -1565,6 +1593,8 @@
       "auditorias-5s",
       "rrhh/tareas",
       "rrhh/timbradas",
+      "rrhh/comunicaciones",
+      "rrhh/solicitudes",
       "perfil"
     ],
     "capacidades": [
@@ -1707,6 +1737,8 @@
       "auditorias-5s",
       "rrhh/tareas",
       "rrhh/timbradas",
+      "rrhh/comunicaciones",
+      "rrhh/solicitudes",
       "perfil"
     ],
     "capacidades": [
@@ -1839,6 +1871,8 @@
       "rrhh/tareas",
       "rrhh/timbradas",
       "rrhh/dotaciones",
+      "rrhh/comunicaciones",
+      "rrhh/solicitudes",
       "usuarios",
       "auditoria",
       "perfil"
@@ -2111,7 +2145,13 @@
       "auditoria.ver",
       "auditoria.exportar",
       "auditoria.bitacora",
-      "pagina.auditoria"
+      "pagina.auditoria",
+      "comunicaciones.publicar",
+      "pagina.rrhh-comunicaciones",
+      "rrhh-comunicaciones.publicar",
+      "solicitudes.gestionar",
+      "pagina.rrhh-solicitudes",
+      "rrhh-solicitudes.gestionar"
     ],
     "acciones": {
       "verTodasSucursales": true,
@@ -2161,6 +2201,8 @@
       "auditorias-5s",
       "rrhh/tareas",
       "rrhh/timbradas",
+      "rrhh/comunicaciones",
+      "rrhh/solicitudes",
       "usuarios",
       "perfil"
     ],
@@ -2331,6 +2373,8 @@
       "auditorias-5s",
       "rrhh/tareas",
       "rrhh/timbradas",
+      "rrhh/comunicaciones",
+      "rrhh/solicitudes",
       "perfil"
     ],
     "capacidades": [
@@ -2421,6 +2465,8 @@
       "rrhh/tareas",
       "rrhh/timbradas",
       "rrhh/dotaciones",
+      "rrhh/comunicaciones",
+      "rrhh/solicitudes",
       "usuarios",
       "perfil"
     ],
@@ -2500,7 +2546,13 @@
       "dotaciones.ver",
       "dotaciones.entregar",
       "dotaciones.gestionar",
-      "sync.usar"
+      "sync.usar",
+      "comunicaciones.publicar",
+      "pagina.rrhh-comunicaciones",
+      "rrhh-comunicaciones.publicar",
+      "solicitudes.gestionar",
+      "pagina.rrhh-solicitudes",
+      "rrhh-solicitudes.gestionar"
     ],
     "acciones": {
       "verTodasSucursales": true,
@@ -2537,6 +2589,8 @@
       "productividad",
       "rrhh/tareas",
       "rrhh/timbradas",
+      "rrhh/comunicaciones",
+      "rrhh/solicitudes",
       "perfil"
     ],
     "capacidades": [
@@ -2594,6 +2648,8 @@
       "productividad",
       "rrhh/tareas",
       "rrhh/timbradas",
+      "rrhh/comunicaciones",
+      "rrhh/solicitudes",
       "perfil"
     ],
     "capacidades": [

@@ -163,6 +163,10 @@ model User {
   horariosExcepcion              HorarioExcepcion[]
   tareasRrhhRecibidas            TareaRrhh[]                  @relation("TareaAsignadoA")
   tareasRrhhAsignadas            TareaRrhh[]                  @relation("TareaAsignadoPor")
+  comunicadosRrhhCreados         ComunicadoRrhh[]             @relation("ComunicadoCreadoPor")
+  comunicadosRrhhRecibidos       ComunicadoDestinatario[]     @relation("ComunicadoDestinatario")
+  comunicadosRrhhVistos          ComunicadoLectura[]          @relation("ComunicadoLectura")
+  solicitudesRrhh                SolicitudRrhh[]              @relation("SolicitudSolicitante")
   serviciosAtendidos             ServicioLavado[]
   serviciosLavadoAsignados       ServicioLavadoOperador[]
   stockPersonal                  StockUbicacion[]
@@ -1077,6 +1081,8 @@ enum TipoNotificacion {
   UBICACION_FALTANTE
   HORARIO_INCIDENCIA
   DOTACION_POR_ENTREGAR
+  COMUNICADO_RRHH
+  SOLICITUD_RRHH
 }
 
 model Notification {
@@ -2625,4 +2631,161 @@ model ConsultaAuditoria {
   @@index([createdAt])
   @@index([userId, createdAt])
   @@map("auditoria_consultas")
+}
+
+
+// =========================================================================
+// RRHH: COMUNICACIONES
+// Avisos que publican Talento Humano, Admin y Super Admin. Los ve todo el personal; los destinatarios (todos o personas elegidas) reciben además la notificación.
+// =========================================================================
+model ComunicadoRrhh {
+  id          String   @id @default(uuid())
+  numero      Int      @default(autoincrement())
+  titulo      String
+  mensaje     String
+  /// true = dirigido a todo el personal; false = solo a las personas de `destinatarios`.
+  paraTodos   Boolean  @default(true)
+  creadoPorId String
+  creadoPor   User     @relation("ComunicadoCreadoPor", fields: [creadoPorId], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  /// Imagen opcional (clave en el almacenamiento, carpeta rrhh/tareas/<autor>/). La ve todo el personal.
+  imagenKey   String?
+  /// Criterios con los que se eligió a quién va dirigido (solo para mostrarlos; los destinatarios se guardan resueltos al publicar).
+  agenciaIds  String[] @default([])
+  regionIds   String[] @default([])
+  roles       String[] @default([])
+
+  destinatarios ComunicadoDestinatario[]
+  lecturas      ComunicadoLectura[]
+
+  @@index([createdAt])
+  @@index([creadoPorId])
+  @@map("comunicados_rrhh")
+}
+
+model ComunicadoDestinatario {
+  comunicadoId String
+  comunicado   ComunicadoRrhh @relation(fields: [comunicadoId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User           @relation("ComunicadoDestinatario", fields: [userId], references: [id])
+
+  @@id([comunicadoId, userId])
+  @@index([userId])
+  @@map("comunicados_destinatarios")
+}
+
+/// Quién ya vio el aviso emergente de un comunicado (para mostrarlo una sola vez a cada persona).
+model ComunicadoLectura {
+  comunicadoId String
+  comunicado   ComunicadoRrhh @relation(fields: [comunicadoId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User           @relation("ComunicadoLectura", fields: [userId], references: [id])
+  vistoEn      DateTime       @default(now())
+
+  @@id([comunicadoId, userId])
+  @@index([userId])
+  @@map("comunicados_lecturas")
+}
+
+
+// =========================================================================
+// RRHH: SOLICITUDES (permisos, vacaciones, pago de vacaciones y adelantos)
+// Las pide cualquier persona; las gestionan Talento Humano, Admin y Super Admin. Cada cambio queda en el historial, que nunca se borra.
+// =========================================================================
+enum TipoSolicitud {
+  PERMISO
+  VACACIONES
+  PAGO_VACACIONES
+  ADELANTO
+}
+
+/// PENDIENTE → APROBADA | RECHAZADA | CANCELADA. En adelantos y pago de vacaciones, APROBADA significa «por pagar» y luego PAGADA.
+enum EstadoSolicitud {
+  PENDIENTE
+  APROBADA
+  PAGADA
+  RECHAZADA
+  CANCELADA
+}
+
+model SolicitudRrhh {
+  id            String          @id @default(uuid())
+  numero        Int             @default(autoincrement())
+  tipo          TipoSolicitud
+  estado        EstadoSolicitud @default(PENDIENTE)
+  solicitanteId String
+  solicitante   User            @relation("SolicitudSolicitante", fields: [solicitanteId], references: [id])
+  /// Motivo (permiso y adelanto) u observación (vacaciones y pago de vacaciones).
+  motivo        String          @default("")
+  /// Permiso: MEDICO | PERSONAL | CALAMIDAD | OTRO.
+  permisoTipo   String?
+  /// Permiso: instante de inicio y fin. Vacaciones: primer y último día (a medianoche UTC).
+  desde         DateTime?
+  hasta         DateTime?
+  /// Vacaciones: días del pedido. Pago de vacaciones: días que quiere cobrar.
+  dias          Int?
+  /// Adelanto: monto pedido, en dólares.
+  monto         Decimal?        @db.Decimal(10, 2)
+  /// Adelanto y pago de vacaciones: lo que se aprobó pagar.
+  montoAprobado Decimal?        @db.Decimal(10, 2)
+  /// Permiso, al aprobar: CON_CARGO_VACACIONES | RECUPERABLE | SIN_SUELDO.
+  tratamiento   String?
+  resueltaPorId String?
+  resueltaEn    DateTime?
+  /// Comentario al aprobar o motivo al rechazar.
+  comentario    String?
+  pagadaPorId   String?
+  pagadaEn      DateTime?
+  fechaPago     DateTime?
+  notaPago      String?
+  canceladaEn   DateTime?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  adjuntos  SolicitudAdjunto[]
+  historial SolicitudHistorial[]
+
+  @@index([solicitanteId, estado])
+  @@index([estado, tipo])
+  @@index([createdAt])
+  @@map("solicitudes_rrhh")
+}
+
+model SolicitudAdjunto {
+  id           String        @id @default(uuid())
+  solicitudId  String
+  solicitud    SolicitudRrhh @relation(fields: [solicitudId], references: [id], onDelete: Cascade)
+  /// RESPALDO (lo que adjunta quien pide) | PAGO (el comprobante de quien paga)
+  etapa        String
+  key          String
+  nombre       String
+  mime         String
+  tamanioBytes Int
+  /// IMAGEN | VIDEO | DOCUMENTO
+  tipo         String
+  subidoPorId  String
+  createdAt    DateTime      @default(now())
+
+  @@index([solicitudId])
+  @@index([key])
+  @@map("solicitudes_rrhh_adjuntos")
+}
+
+model SolicitudHistorial {
+  id             String          @id @default(uuid())
+  solicitudId    String
+  solicitud      SolicitudRrhh   @relation(fields: [solicitudId], references: [id], onDelete: Cascade)
+  /// ENVIADA | APROBADA | RECHAZADA | PAGADA | CANCELADA
+  accion         String
+  estadoAnterior EstadoSolicitud?
+  estadoNuevo    EstadoSolicitud
+  usuarioId      String
+  usuarioNombre  String
+  rol            String
+  detalle        String?
+  createdAt      DateTime        @default(now())
+
+  @@index([solicitudId, createdAt])
+  @@map("solicitudes_rrhh_historial")
 }

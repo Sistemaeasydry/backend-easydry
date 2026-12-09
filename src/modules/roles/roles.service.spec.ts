@@ -92,7 +92,7 @@ describe('RolesService (base real)', () => {
     it('las pantallas del rol nuevo salen de sus permisos, no de lo que mande el cliente', async () => {
       await service.create({ namerol: `${env.marca} rol x`, capacidades: ['inventario.ver'], permisos: ['usuarios'] } as any, superAdmin);
       const fila = await rastrearPorNombre(nombre('ROL_X'));
-      expect(fila.permisos).toEqual(['notificaciones', 'inventario', 'perfil']);
+      expect(fila.permisos).toEqual(['notificaciones', 'inventario', 'rrhh/comunicaciones', 'rrhh/solicitudes', 'perfil']);
     });
 
     it('rechaza permisos que no existen y ámbito inválido', async () => {

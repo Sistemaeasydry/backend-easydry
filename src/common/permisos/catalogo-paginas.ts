@@ -370,6 +370,16 @@ export const PAGINAS: readonly PaginaDef[] = [
     ]),
   ]),
 
+  // Comunicaciones: las ve todo el personal (el menú no depende de esta página); publicarlas es una casilla aparte.
+  pagina('rrhh-comunicaciones', 'Comunicados', '/rrhh/comunicaciones', 'rrhh/comunicaciones', [], [], [
+    accion('rrhh-comunicaciones.publicar', 'Publicar y eliminar comunicados', ['comunicaciones.publicar']),
+  ]),
+
+  // Solicitudes: las pide cualquier persona (el menú no depende de esta página); gestionarlas es una casilla aparte.
+  pagina('rrhh-solicitudes', 'Solicitudes', '/rrhh/solicitudes', 'rrhh/solicitudes', [], [], [
+    accion('rrhh-solicitudes.gestionar', 'Gestionar las solicitudes del personal (aprobar, rechazar y pagar)', ['solicitudes.gestionar']),
+  ]),
+
   // Dotaciones: uniformes, EPP y lo que defina el super admin. Productos con stock propio, planes por rol o agencia y entregas con evidencia.
   pagina('dotaciones', 'Dotaciones', '/rrhh/dotaciones', 'rrhh/dotaciones', [], [
     sub('dotaciones', 'entregas', 'Entregas', ['dotaciones.ver'], [

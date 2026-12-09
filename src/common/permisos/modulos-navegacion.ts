@@ -32,6 +32,10 @@ export const PERMISOS_POR_MODULO: Readonly<Record<string, readonly CodigoPermiso
   'rrhh/tareas': ['rrhh.tareas.propias', 'rrhh.tareas.asignar'],
   'rrhh/timbradas': ['rrhh.timbrar', 'rrhh.timbradas.ver'],
   'rrhh/dotaciones': ['dotaciones.ver'],
+  // Todo el personal ve las comunicaciones, sea cual sea su rol.
+  'rrhh/comunicaciones': null,
+  // Cualquier persona pide sus solicitudes, sea cual sea su rol.
+  'rrhh/solicitudes': null,
   usuarios: ['usuarios.gestionar', 'backup.gestionar', 'roles.ver', 'roles.gestionar'],
   auditoria: ['auditoria.ver'],
   perfil: null,
@@ -47,7 +51,7 @@ export function modulosDeCapacidades(capacidades: readonly string[] | null | und
   // Con páginas guardadas, el menú sale de las páginas activas (más las pantallas de cuenta).
   if ([...propias].some((c) => c.startsWith('pagina.'))) {
     const activas = new Set(PAGINAS.filter((p) => propias.has(p.codigo) && p.modulo !== null).map((p) => p.modulo as string));
-    return MODULOS_NAVEGACION.filter((m) => m === 'perfil' || activas.has(m));
+    return MODULOS_NAVEGACION.filter((m) => m === 'perfil' || m === 'rrhh/comunicaciones' || m === 'rrhh/solicitudes' || activas.has(m));
   }
   return MODULOS_NAVEGACION.filter((m) => {
     const requeridos = PERMISOS_POR_MODULO[m];
