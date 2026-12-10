@@ -129,6 +129,7 @@ export const CATALOGO_PERMISOS = [
   def('RRHH', 'rrhh.timbrar', 'Timbrar entrada y salida', 'Marcar la entrada y la salida con foto de cámara y ubicación, y ver el historial propio.'),
   def('RRHH', 'rrhh.timbrada.obligatoria', 'Timbrada obligatoria', 'Se le exige timbrar: su horario se evalúa, la ventana limita cuándo puede marcar y se avisa si falta una marca. Sin esta casilla timbrar es voluntario: solo se registra la hora y si fue antes o después de su horario.'),
   def('RRHH', 'rrhh.timbradas.ver', 'Ver timbradas del equipo', 'Consultar las timbradas, con foto y distancia, de las personas de su ámbito.'),
+  def('RRHH', 'rrhh.timbradas.permisos', 'Dar permiso de salida durante la jornada', 'Registrar que una persona de su ámbito salió con permiso desde cierta hora (deja de contar horas) y, si regresa, la hora del regreso: entonces debe timbrar su salida.'),
   def('RRHH', 'rrhh.tareas.propias', 'Recibir y completar tareas', 'Ver las tareas que le asignaron y completarlas con respuesta y evidencia. No lo tienen ADMIN ni SUPER_ADMIN.'),
   def('RRHH', 'rrhh.tareas.asignar', 'Asignar y revisar tareas', 'Asignar tareas a personas de su ámbito, y revisar, devolver, cancelar o reasignar las que asignó.'),
   def('RRHH', 'rrhh.tareas.crear', 'Crear tareas', 'Asignar una tarea nueva a una persona de su ámbito. Se activa junto con la lista de tareas asignadas.'),

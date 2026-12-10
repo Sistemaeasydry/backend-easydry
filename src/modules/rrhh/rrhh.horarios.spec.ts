@@ -49,6 +49,33 @@ describe('horario por defecto y validaciones', () => {
     expect(tarde).toMatchObject({ estado: 'REGISTRADO', observaciones: [], minutosEntrada: 90 });
   });
 
+  it('salida con permiso sin regreso: las horas cuentan hasta la hora del permiso y no se exige la salida', () => {
+    // entra 08:00 y sale con permiso a las 13:00: 5 h, sin «Incompleto»
+    const r = evaluarDia({ dia: DIA, ajuste: AJUSTE_POR_DEFECTO, entradaMin: h('08:00'), salidaMin: null, permisos: [{ id: 'p1', desdeMin: h('13:00'), hastaMin: null }] });
+    expect(r).toMatchObject({ estado: 'CON_PERMISO', observaciones: ['CON_PERMISO'], horasReales: 5, horasDentroHorario: 5, permisos: [{ id: 'p1', desde: '13:00', hasta: null }] });
+    // con un atraso, el atraso sigue siendo el estado y el permiso queda como observación
+    expect(evaluarDia({ dia: DIA, ajuste: AJUSTE_POR_DEFECTO, entradaMin: h('09:00'), salidaMin: null, permisos: [{ desdeMin: h('13:00'), hastaMin: null }] })).toMatchObject({ estado: 'ATRASO', observaciones: ['ATRASO', 'CON_PERMISO'], horasReales: 4 });
+    // hoy, un permiso cuya hora aún no llega todavía no rige
+    expect(evaluarDia({ dia: DIA, ajuste: AJUSTE_POR_DEFECTO, entradaMin: h('08:00'), salidaMin: null, ahoraMin: h('11:00'), permisos: [{ desdeMin: h('13:00'), hastaMin: null }] })).toMatchObject({ estado: 'EN_CURSO', horasReales: null });
+  });
+
+  it('salida con permiso y regreso: el tiempo fuera se descuenta y la salida sigue siendo obligatoria', () => {
+    const permisos = [{ desdeMin: h('12:00'), hastaMin: h('14:30') }];
+    // regresó y aún no timbra la salida: sigue en curso / incompleto, no «con permiso»
+    expect(evaluarDia({ dia: DIA, ajuste: AJUSTE_POR_DEFECTO, entradaMin: h('08:00'), salidaMin: null, ahoraMin: h('15:00'), permisos })).toMatchObject({ estado: 'EN_CURSO' });
+    expect(evaluarDia({ dia: DIA, ajuste: AJUSTE_POR_DEFECTO, entradaMin: h('08:00'), salidaMin: null, permisos })).toMatchObject({ estado: 'INCOMPLETO' });
+    // 08:00 a 15:00 son 7 h; menos 2 h 30 min fuera = 4,5 h
+    const r = evaluarDia({ dia: DIA, ajuste: AJUSTE_POR_DEFECTO, entradaMin: h('08:00'), salidaMin: h('15:00'), permisos });
+    expect(r).toMatchObject({ estado: 'CUMPLE', horasReales: 4.5, horasDentroHorario: 4.5, minutosPermiso: 150, permisos: [{ desde: '12:00', hasta: '14:30' }] });
+    // lo que pasa de la hora de salida sigue siendo extra y no se descuenta del permiso
+    expect(evaluarDia({ dia: DIA, ajuste: AJUSTE_POR_DEFECTO, entradaMin: h('08:00'), salidaMin: h('16:00'), permisos })).toMatchObject({ horasReales: 5.5, horasDentroHorario: 4.5, minutosDespuesSalida: 60 });
+  });
+
+  it('un permiso sin regreso en un día de quien no está obligado a timbrar queda «Registrado» con el permiso anotado', () => {
+    expect(evaluarDia({ dia: DIA, ajuste: AJUSTE_POR_DEFECTO, entradaMin: h('08:00'), salidaMin: null, obligatoria: false, permisos: [{ desdeMin: h('11:00'), hastaMin: null }] }))
+      .toMatchObject({ estado: 'REGISTRADO', observaciones: ['CON_PERMISO'], horasReales: 3 });
+  });
+
   it('rechaza semanas incompletas, horas mal escritas y turnos que cruzan la medianoche', () => {
     expect(validarSemana(HORARIO_POR_DEFECTO.slice(0, 6))).toMatch(/7 días/);
     expect(validarSemana(HORARIO_POR_DEFECTO.map((d, i) => (i === 2 ? { ...d, entrada: '8:00' } : d)))).toMatch(/miércoles.*HH:mm/);

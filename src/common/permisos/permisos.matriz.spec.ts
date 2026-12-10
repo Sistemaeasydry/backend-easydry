@@ -83,6 +83,7 @@ describe('matriz acordada de permisos por rol', () => {
     expect(rolesCon('rrhh.timbradas.ver').sort()).toEqual([...asignan, 'LIDER', 'BACKUP'].sort());
     expect(rolesCon('rrhh.ubicaciones.gestionar').sort()).toEqual(['ADMIN', 'SUPER_ADMIN', 'TALENTO_HUMANO']);
     expect(rolesCon('rrhh.horarios.gestionar').sort()).toEqual(['ADMIN', 'SUPER_ADMIN', 'TALENTO_HUMANO']);
+    expect(rolesCon('rrhh.timbradas.permisos').sort()).toEqual(['ADMIN', 'SUPER_ADMIN', 'TALENTO_HUMANO']);
   });
 
   it('auditar (hacer informes de inspección y auditorías 5S) lo pueden todos los roles menos líder, Backup, auxiliar, lavador y pulidor', () => {

@@ -541,3 +541,33 @@ export class PagarSolicitudDto extends SolicitudIdDto {
   @Type(() => AdjuntoTareaDto)
   evidencias!: AdjuntoTareaDto[];
 }
+
+// ───────────────────────── Permisos de salida ─────────────────────────
+
+export class OtorgarPermisoSalidaDto {
+  @IsUUID()
+  userId!: string;
+
+  /** Hora (HH:mm, Ecuador) desde la que deja de contar horas. */
+  @Matches(HORA, { message: 'La hora debe tener el formato HH:mm.' })
+  desde!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  motivo?: string;
+}
+
+export class RegresoPermisoSalidaDto {
+  @IsUUID()
+  id!: string;
+
+  /** Hora (HH:mm, Ecuador) a la que regresó. */
+  @Matches(HORA, { message: 'La hora debe tener el formato HH:mm.' })
+  hasta!: string;
+}
+
+export class AnularPermisoSalidaDto {
+  @IsUUID()
+  id!: string;
+}

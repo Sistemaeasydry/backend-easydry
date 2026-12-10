@@ -361,6 +361,7 @@ export const PAGINAS: readonly PaginaDef[] = [
     ]),
     sub('rrhh-timbradas', 'equipo', 'Timbradas del equipo', ['rrhh.timbradas.ver'], [
       // La exportación se arma en la pantalla con lo que ya se ve: quien ve el equipo la conserva.
+      accion('rrhh-timbradas.equipo.permisos', 'Dar permiso de salida y registrar el regreso', ['rrhh.timbradas.permisos']),
       accion('rrhh-timbradas.equipo.exportar', 'Exportar timbradas a Excel o PDF', [], { migrarSi: ['rrhh.timbradas.ver'] }),
     ]),
     // Quien ve las timbradas del equipo ve también su horario; solo ADMIN y SUPER_ADMIN lo editan.

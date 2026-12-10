@@ -7,6 +7,7 @@ import type { ActivarFinesDeSemanaDto, EditarAjusteDto, EditarHorarioDto } from 
 import { diaComoFecha, fechaEnEcuador, personaEnEquipo, whereEquipoRrhh } from './rrhh.reglas.js';
 import {
   AJUSTE_POR_DEFECTO,
+  aHHMM,
   aMinutos,
   esFechaValida,
   esFinDeSemana,
@@ -24,6 +25,7 @@ import {
   type AjusteHorario,
   type DiaHorario,
   type EvaluacionDia,
+  type PermisoMin,
   type SemanaHorario,
 } from './rrhh.horarios.js';
 import { apellidosNombres } from '../../common/utils/nombre-persona.js';
@@ -96,12 +98,18 @@ export class HorariosService {
     const primero = dia(desde);
     if (primero > ultimo) return [];
     const ids = personas.map((p) => p.id);
-    const [versiones, ajustes, excepciones, marcasDb] = await Promise.all([
+    const [versiones, ajustes, excepciones, marcasDb, permisosDb] = await Promise.all([
       this.prisma.horarioPersona.findMany({ where: { userId: { in: ids }, vigenteDesde: { lte: diaComoFecha(ultimo) } } }),
       this.prisma.ajusteHorario.findMany({ where: { vigenteDesde: { lte: diaComoFecha(ultimo) } } }),
       this.excepcionesEn(ids, primero, ultimo),
       marcas ? Promise.resolve(marcas) : this.prisma.timbrada.findMany({ where: { userId: { in: ids }, fechaDia: { gte: diaComoFecha(primero), lte: diaComoFecha(ultimo) } }, select: { userId: true, tipo: true, fechaDia: true, marcadaEn: true } }),
+      this.prisma.permisoSalida.findMany({ where: { userId: { in: ids }, anuladoEn: null, fechaDia: { gte: diaComoFecha(primero), lte: diaComoFecha(ultimo) } }, orderBy: { desdeMin: 'asc' } }),
     ]);
+    const permisosPorDia = new Map<string, PermisoMin[]>(); // userId|dia → permisos
+    for (const x of permisosDb) {
+      const k = `${x.userId}|${dia(x.fechaDia)}`;
+      permisosPorDia.set(k, [...(permisosPorDia.get(k) ?? []), { id: x.id, desdeMin: x.desdeMin, hastaMin: x.hastaMin }]);
+    }
 
     const versionesPorPersona = new Map<string, VersionHorario[]>();
     for (const v of versiones as VersionHorario[]) versionesPorPersona.set(v.userId, [...(versionesPorPersona.get(v.userId) ?? []), v]);
@@ -130,6 +138,7 @@ export class HorariosService {
             salidaMin: minutoDeMarca.get(`${p.id}|${d}|SALIDA`) ?? null,
             ahoraMin: d === h.dia ? h.minuto : null,
             obligatoria: p.obligatoria,
+            permisos: permisosPorDia.get(`${p.id}|${d}`),
           }),
         });
       }
@@ -188,6 +197,13 @@ export class HorariosService {
     const proximos = (await this.prisma.horarioExcepcion.findMany({ where: { userId: { in: personas.map((p) => p.id) }, anuladaEn: null, fecha: { gte: diaComoFecha(h.dia) } }, orderBy: { fecha: 'asc' } })) as Excepcion[];
     const finesPorPersona = new Map<string, Excepcion[]>();
     for (const x of proximos) finesPorPersona.set(x.userId, [...(finesPorPersona.get(x.userId) ?? []), x]);
+    // Lo de hoy de cada persona: sus marcas y salidas con permiso, para saber si se le puede dar o cerrar un permiso.
+    const idsEquipo = personas.map((p) => p.id);
+    const [marcasHoy, permisosHoy] = await Promise.all([
+      this.prisma.timbrada.findMany({ where: { userId: { in: idsEquipo }, fechaDia: diaComoFecha(h.dia) }, select: { userId: true, tipo: true, marcadaEn: true } }),
+      this.prisma.permisoSalida.findMany({ where: { userId: { in: idsEquipo }, fechaDia: diaComoFecha(h.dia), anuladoEn: null }, orderBy: { desdeMin: 'asc' } }),
+    ]);
+    const hhmm = (d: Date) => { const f = fechaEnEcuador(d); return aHHMM(f.hora * 60 + f.minuto); };
     return {
       personas: personas.map((p) => {
         const propias = porPersona.get(p.id) ?? [];
@@ -204,6 +220,11 @@ export class HorariosService {
           porDefecto: !vigente,
           proximoCambio: proxima ? { vigenteDesde: dia(proxima.vigenteDesde), semana: semanaDe(proxima, dia(proxima.vigenteDesde)) } : null,
           finesDeSemana: (finesPorPersona.get(p.id) ?? []).map((x) => ({ id: x.id, fecha: dia(x.fecha), entrada: x.entrada, salida: x.salida, motivo: x.motivo, hoy: dia(x.fecha) === h.dia })),
+          hoy: {
+            entrada: (() => { const m = marcasHoy.find((x) => x.userId === p.id && x.tipo === 'ENTRADA'); return m ? hhmm(m.marcadaEn) : null; })(),
+            salida: (() => { const m = marcasHoy.find((x) => x.userId === p.id && x.tipo === 'SALIDA'); return m ? hhmm(m.marcadaEn) : null; })(),
+            permisos: permisosHoy.filter((x) => x.userId === p.id).map((x) => ({ id: x.id, desde: aHHMM(x.desdeMin), hasta: x.hastaMin != null ? aHHMM(x.hastaMin) : null })),
+          },
         };
       }),
       ajuste: await this.ajusteVista(),
@@ -375,6 +396,8 @@ export class HorariosService {
     });
     if (!personas.length) return 0;
     const marcas = await this.prisma.timbrada.findMany({ where: { fechaDia: diaComoFecha(h.dia), userId: { in: personas.map((p) => p.id) } }, select: { userId: true, tipo: true, fechaDia: true, marcadaEn: true } });
+    // Quien salió con permiso y no regresó no debe la salida: no se le avisa.
+    const conPermisoAbierto = new Set((await this.prisma.permisoSalida.findMany({ where: { fechaDia: diaComoFecha(h.dia), anuladoEn: null, hastaMin: null, userId: { in: personas.map((p) => p.id) } }, select: { userId: true } })).map((x) => x.userId));
     const porPersona = new Map<string, Set<string>>();
     for (const m of marcas) porPersona.set(m.userId, (porPersona.get(m.userId) ?? new Set()).add(m.tipo));
 
@@ -400,7 +423,7 @@ export class HorariosService {
         if (await this.avisar(p, h.dia, 'SIN_MARCA', 'Día sin marcas',
           `No registraste ninguna marca hoy (${h.dia}) y ya pasó el mediodía. Todavía puedes timbrar tu entrada.`,
           `{nombre} no registró ninguna marca hoy (${h.dia}) y ya pasó el mediodía.`)) avisadas++;
-      } else if (tipos.has('ENTRADA') && !tipos.has('SALIDA') && h.minuto > aMinutos(d.salida) + ajuste.ventanaMin) {
+      } else if (tipos.has('ENTRADA') && !tipos.has('SALIDA') && !conPermisoAbierto.has(p.id) && h.minuto > aMinutos(d.salida) + ajuste.ventanaMin) {
         if (await this.avisar(p, h.dia, 'ENTRADA_SIN_SALIDA', 'Entrada sin salida',
           `Marcaste tu entrada hoy (${h.dia}) pero todavía no tu salida. Puedes registrarla hasta las 23:59.`,
           `{nombre} marcó su entrada hoy (${h.dia}) pero todavía no su salida.`)) avisadas++;

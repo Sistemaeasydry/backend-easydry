@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import { Permiso, SoloAutenticado } from '../../common/permisos/permisos.decorators.js';
 import { TimbradasService } from './timbradas.service.js';
+import { PermisosSalidaService } from './permisos-salida.service.js';
 import { TareasService } from './tareas.service.js';
 import { HorariosService } from './horarios.service.js';
 import { ComunicadosService } from './comunicados.service.js';
@@ -14,7 +15,10 @@ import {
   ListarComunicadosDto,
   VistoComunicadosDto,
   CompletarTareaDto,
+  AnularPermisoSalidaDto,
   ConsultarTimbradasDto,
+  OtorgarPermisoSalidaDto,
+  RegresoPermisoSalidaDto,
   CrearTareaDto,
   ActivarFinesDeSemanaDto,
   AsignablesDto,
@@ -41,6 +45,8 @@ const PERMISOS_GUARDAR_UBICACION = ['rrhh.ubicaciones.gestionar', 'agencias.agen
 
 /** Editar horarios y ajustes: el permiso base o la casilla de la pantalla de Timbradas (ambas otorgan lo mismo). */
 const PERMISOS_EDITAR_HORARIO = ['rrhh.horarios.gestionar', 'rrhh-timbradas.horarios.editar'];
+/** Dar permiso de salida: el permiso base o la casilla de la pantalla de Timbradas (ambas otorgan lo mismo). */
+const PERMISOS_SALIDA_CON_PERMISO = ['rrhh.timbradas.permisos', 'rrhh-timbradas.equipo.permisos'];
 const PERMISOS_AJUSTE_HORARIO = ['rrhh.horarios.gestionar', 'rrhh-timbradas.horarios.ajustes'];
 
 /** Publicar comunicaciones: el permiso base o la casilla de la pantalla (ambas otorgan lo mismo). */
@@ -52,6 +58,7 @@ const PERMISOS_PUBLICAR = ['comunicaciones.publicar', 'rrhh-comunicaciones.publi
 export class RrhhController {
   constructor(
     private readonly timbradas: TimbradasService,
+    private readonly permisosSalida: PermisosSalidaService,
     private readonly tareas: TareasService,
     private readonly ubicaciones: UbicacionesService,
     private readonly horarios: HorariosService,
@@ -174,6 +181,30 @@ export class RrhhController {
   @ApiOperation({ summary: 'Timbradas de las personas de mi alcance' })
   timbradasEquipo(@Body() dto: ConsultarTimbradasDto, @CurrentUser() user: any) {
     return this.timbradas.equipo(dto, user);
+  }
+
+  @Permiso(...PERMISOS_SALIDA_CON_PERMISO)
+  @Post('timbradas/permiso-salida/otorgar')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Registrar que una persona salió con permiso desde una hora (deja de contar horas)' })
+  otorgarPermisoSalida(@Body() dto: OtorgarPermisoSalidaDto, @CurrentUser() user: any) {
+    return this.permisosSalida.otorgar(dto, user);
+  }
+
+  @Permiso(...PERMISOS_SALIDA_CON_PERMISO)
+  @Post('timbradas/permiso-salida/regreso')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Registrar la hora de regreso de un permiso de salida (debe timbrar su salida)' })
+  regresoPermisoSalida(@Body() dto: RegresoPermisoSalidaDto, @CurrentUser() user: any) {
+    return this.permisosSalida.regreso(dto, user);
+  }
+
+  @Permiso(...PERMISOS_SALIDA_CON_PERMISO)
+  @Post('timbradas/permiso-salida/anular')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Anular un permiso de salida de hoy puesto por error' })
+  anularPermisoSalida(@Body() dto: AnularPermisoSalidaDto, @CurrentUser() user: any) {
+    return this.permisosSalida.anular(dto, user);
   }
 
   // ───────────────────────── Horarios ─────────────────────────

@@ -483,7 +483,7 @@ for (const rol of ROLES_BASE) {
     ...(ROLES_ASIGNAN_TAREAS.includes(rol.namerol) ? p('rrhh.tareas.asignar', 'rrhh.tareas.crear', 'rrhh.tareas.revisar', 'rrhh.tareas.cancelar', 'rrhh.tareas.reasignar') : []),
     ...(ROLES_VEN_TIMBRADAS_EQUIPO.includes(rol.namerol) ? p('rrhh.timbradas.ver') : []),
     ...(ROLES_CONFIGURAN_UBICACION.includes(rol.namerol) ? p('rrhh.ubicaciones.gestionar', 'rrhh.ubicaciones.quitar') : []),
-    ...(ROLES_EDITAN_HORARIOS.includes(rol.namerol) ? p('rrhh.horarios.gestionar') : []),
+    ...(ROLES_EDITAN_HORARIOS.includes(rol.namerol) ? p('rrhh.horarios.gestionar', 'rrhh.timbradas.permisos') : []),
     ...(ROLES_PUBLICAN_COMUNICACIONES.includes(rol.namerol) ? p('comunicaciones.publicar') : []),
     ...(ROLES_GESTIONAN_SOLICITUDES.includes(rol.namerol) ? p('solicitudes.gestionar') : []),
   ];

@@ -194,8 +194,12 @@ export type EstadoDia =
   | 'ENTRADA_TEMPRANA'
   | 'SALIDA_ANTICIPADA'
   | 'SALIDA_TARDIA'
+  | 'CON_PERMISO' // salió con permiso y no regresó: no se le exige la salida y el tiempo cuenta hasta la hora del permiso
   | 'NO_OBLIGATORIO' // el rol no está obligado a timbrar y ese día no marcó
   | 'REGISTRADO'; // el rol no está obligado a timbrar y marcó: solo se muestra la hora y si fue antes o después de su horario
+
+/** Salida con permiso dentro de la jornada, en minutos del día (hora de Ecuador). `hastaMin` nulo = aún no regresa o no regresó. */
+export interface PermisoMin { id?: string; desdeMin: number; hastaMin: number | null }
 
 export interface EvaluacionDia {
   estado: EstadoDia;
@@ -218,12 +222,16 @@ export interface EvaluacionDia {
   horasDentroHorario: number | null;
   /** Minutos marcados después de la hora de salida del horario (todos, también dentro de la tolerancia); null sin salida o en día libre. */
   minutosDespuesSalida: number | null;
+  /** Salidas con permiso del día (HH:mm); `hasta` nulo = sin regreso. */
+  permisos: Array<{ id: string | null; desde: string; hasta: string | null }>;
+  /** Minutos de permiso con regreso, ya descontados de las horas; null si no hubo. */
+  minutosPermiso: number | null;
 }
 
 const horas = (minutos: number) => Math.round((minutos / 60) * 100) / 100;
 
 const VACIA: Omit<EvaluacionDia, 'estado' | 'observaciones'> = {
-  horario: null, horasProgramadas: null, entradaReal: null, salidaReal: null, puntualidadEntrada: null, puntualidadSalida: null, minutosEntrada: null, minutosSalida: null, horasReales: null, horasDentroHorario: null, minutosDespuesSalida: null,
+  horario: null, horasProgramadas: null, entradaReal: null, salidaReal: null, puntualidadEntrada: null, puntualidadSalida: null, minutosEntrada: null, minutosSalida: null, horasReales: null, horasDentroHorario: null, minutosDespuesSalida: null, permisos: [], minutosPermiso: null,
 };
 
 export interface EntradaEvaluacion {
@@ -237,11 +245,26 @@ export interface EntradaEvaluacion {
   ahoraMin?: number | null;
   /** false = el rol no está obligado a timbrar: no hay evaluación de cumplimiento, solo el registro de las marcas. Por defecto true. */
   obligatoria?: boolean;
+  /** Salidas con permiso del día (las anuladas no se pasan). */
+  permisos?: PermisoMin[];
 }
+
+/** Minutos del permiso que caen dentro de [desde, hasta]. */
+const solape = (p: { desdeMin: number; hastaMin: number }, desde: number, hasta: number) => Math.max(0, Math.min(p.hastaMin, hasta) - Math.max(p.desdeMin, desde));
 
 export function evaluarDia(x: EntradaEvaluacion): EvaluacionDia {
   const { dia, ajuste, entradaMin, salidaMin } = x;
-  const base = { ...VACIA, entradaReal: entradaMin != null ? aHHMM(entradaMin) : null, salidaReal: salidaMin != null ? aHHMM(salidaMin) : null };
+  const permisos = [...(x.permisos ?? [])].sort((a, b) => a.desdeMin - b.desdeMin);
+  const base = {
+    ...VACIA,
+    entradaReal: entradaMin != null ? aHHMM(entradaMin) : null,
+    salidaReal: salidaMin != null ? aHHMM(salidaMin) : null,
+    permisos: permisos.map((p) => ({ id: p.id ?? null, desde: aHHMM(p.desdeMin), hasta: p.hastaMin != null ? aHHMM(p.hastaMin) : null })),
+  };
+  // Un permiso sin regreso corta la jornada en su hora: no hay salida que exigir. Si es de hoy y su hora aún no llega, todavía no rige.
+  const sinRegreso = permisos.find((p) => p.hastaMin == null && (x.ahoraMin == null || p.desdeMin <= x.ahoraMin));
+  const sinSalida = salidaMin == null && entradaMin != null && !!sinRegreso;
+  const conRegreso = permisos.filter((p): p is { id?: string; desdeMin: number; hastaMin: number } => p.hastaMin != null);
   // Sin horario ese día no hay con qué comparar, pero si la persona marcó, la marca se muestra (solo el registro, sin juicio).
   if (!dia || !ajuste) return { ...base, estado: entradaMin != null || salidaMin != null ? 'REGISTRADO' : 'SIN_HORARIO', observaciones: [] };
 
@@ -251,9 +274,15 @@ export function evaluarDia(x: EntradaEvaluacion): EvaluacionDia {
   // Para contar horas, una marca dentro de la tolerancia vale como la hora del horario (08:07 cuenta desde las 08:00). La salida
   // posterior a esa tolerancia cuenta tal cual. La hora real de cada marca se sigue mostrando.
   const contada = (marca: number, hora: number) => (dia.trabaja && Math.abs(marca - hora) <= ajuste.toleranciaMin ? hora : marca);
-  const tramo = entradaMin != null && salidaMin != null && salidaMin > entradaMin ? { desde: contada(entradaMin, e), hasta: contada(salidaMin, s) } : null;
-  const realesMin = tramo ? Math.max(0, tramo.hasta - tramo.desde) : null;
-  const dentroMin = tramo ? Math.max(0, Math.min(tramo.hasta, s) - Math.max(tramo.desde, e)) : null;
+  const tramo = entradaMin != null && salidaMin != null && salidaMin > entradaMin
+    ? { desde: contada(entradaMin, e), hasta: contada(salidaMin, s) }
+    : sinSalida && sinRegreso!.desdeMin > entradaMin! ? { desde: contada(entradaMin!, e), hasta: sinRegreso!.desdeMin } : null;
+  // El tiempo fuera con permiso (con regreso) no cuenta ni como trabajado ni como horas dentro del horario.
+  const fuera = (desde: number, hasta: number) => conRegreso.reduce((t, p) => t + solape(p, desde, hasta), 0);
+  const realesMin = tramo ? Math.max(0, tramo.hasta - tramo.desde - fuera(tramo.desde, tramo.hasta)) : null;
+  const dentroDesde = tramo ? Math.max(tramo.desde, e) : 0;
+  const dentroHasta = tramo ? Math.min(tramo.hasta, s) : 0;
+  const dentroMin = tramo ? Math.max(0, dentroHasta - dentroDesde - fuera(dentroDesde, dentroHasta)) : null;
   const con = {
     ...comunes,
     minutosEntrada: entradaMin != null ? entradaMin - e : null,
@@ -261,12 +290,13 @@ export function evaluarDia(x: EntradaEvaluacion): EvaluacionDia {
     horasReales: realesMin != null ? horas(realesMin) : null,
     horasDentroHorario: dentroMin != null ? horas(dentroMin) : null,
     minutosDespuesSalida: dia.trabaja && salidaMin != null ? Math.max(0, salidaMin - s) : null,
+    minutosPermiso: conRegreso.length ? conRegreso.reduce((t, p) => t + (p.hastaMin - p.desdeMin), 0) : null,
   };
 
   if (x.obligatoria === false) {
     if (entradaMin == null && salidaMin == null) return { ...comunes, estado: 'NO_OBLIGATORIO', observaciones: [] };
     // Solo se informa si marcó antes de la hora de entrada de su horario (los minutos de diferencia van aparte); no hay atraso que cumplir.
-    return { ...con, estado: 'REGISTRADO', observaciones: entradaMin != null && entradaMin < e ? ['ENTRADA_TEMPRANA'] : [] };
+    return { ...con, estado: 'REGISTRADO', observaciones: [...(entradaMin != null && entradaMin < e ? ['ENTRADA_TEMPRANA' as const] : []), ...(sinSalida ? ['CON_PERMISO' as const] : [])] };
   }
   if (!dia.trabaja) return { ...con, estado: 'DIA_LIBRE', observaciones: [] };
   if (entradaMin == null && salidaMin == null) {
@@ -283,6 +313,7 @@ export function evaluarDia(x: EntradaEvaluacion): EvaluacionDia {
   if (puntualidadSalida === 'MUY_ANTES') observaciones.push('SALIDA_ANTICIPADA');
   if (puntualidadEntrada === 'MUY_ANTES') observaciones.push('ENTRADA_TEMPRANA');
   if (puntualidadSalida === 'ATRASADO') observaciones.push('SALIDA_TARDIA');
+  if (sinSalida) return { ...juzgado, estado: observaciones[0] ?? 'CON_PERMISO', observaciones: [...observaciones, 'CON_PERMISO'] };
   if (entradaMin == null || salidaMin == null) {
     // Hoy, con la entrada marcada, la salida se puede registrar hasta el final del día.
     const enCurso = entradaMin != null && x.ahoraMin != null;

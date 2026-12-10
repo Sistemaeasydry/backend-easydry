@@ -6,7 +6,7 @@ import { HorariosService } from './horarios.service.js';
 import { resolverAlcance } from '../../common/permisos/alcance.js';
 import { FUNCION, tieneAlgunaFuncion, tieneFuncion } from '../../common/permisos/funciones.js';
 import type { ConsultarTimbradasDto, RegistrarTimbradaDto } from './dto/rrhh.dto.js';
-import { avisoEntradaTemprana, resolverMarca } from './rrhh.horarios.js';
+import { aHHMM, avisoEntradaTemprana, resolverMarca } from './rrhh.horarios.js';
 import {
   diaComoFecha,
   evaluarUbicacion,
@@ -115,22 +115,29 @@ export class TimbradasService {
     const f = fechaEnEcuador(ahora);
     const modo = this.modoDe(user);
     const obligatoria = this.esObligatoria(user);
-    const [sitios, marcas, hoy] = await Promise.all([
+    const [sitios, marcas, hoy, permisos] = await Promise.all([
       this.sitiosDe(user, modo),
       this.prisma.timbrada.findMany({ where: { userId: String(user.id), fechaDia: diaComoFecha(f.dia) }, orderBy: { marcadaEn: 'asc' } }),
       this.horarios.resumenHoy(String(user.id), ahora),
+      this.prisma.permisoSalida.findMany({ where: { userId: String(user.id), fechaDia: diaComoFecha(f.dia), anuladoEn: null }, orderBy: { desdeMin: 'asc' } }),
     ]);
     // Qué marca correspondería ahora: null si hoy es día libre o si esa marca ya se registró.
     const yaMarcado = { entrada: marcas.some((m) => m.tipo === 'ENTRADA'), salida: marcas.some((m) => m.tipo === 'SALIDA') };
     const siguiente = resolverMarca(yaMarcado);
+    // Con un permiso de salida sin regreso no se exige la salida: hasta que se registre el regreso no se puede timbrar.
+    const abierto = permisos.find((p) => p.hastaMin == null);
+    const bloqueoPermiso = abierto && siguiente.ok && siguiente.tipo === 'SALIDA'
+      ? `Saliste con permiso desde las ${aHHMM(abierto.desdeMin)}. Cuando regreses, tu jefe registrará tu regreso y entonces podrás timbrar tu salida.`
+      : null;
     // Sin una agencia o bodega con ubicación contra la cual validar tampoco se puede timbrar.
     const sinRef = sinReferencia(sitios, modo);
     return {
       ahora: ahora.toISOString(),
       dia: f.dia,
       tipoActual: siguiente.ok ? siguiente.tipo : null,
-      puedeTimbrar: siguiente.ok && !sinRef,
-      motivoBloqueo: siguiente.ok ? (sinRef?.mensaje ?? null) : siguiente.mensaje,
+      puedeTimbrar: siguiente.ok && !sinRef && !bloqueoPermiso,
+      motivoBloqueo: siguiente.ok ? (bloqueoPermiso ?? sinRef?.mensaje ?? null) : siguiente.mensaje,
+      permisosSalida: permisos.map((p) => ({ id: p.id, desde: aHHMM(p.desdeMin), hasta: p.hastaMin != null ? aHHMM(p.hastaMin) : null })),
       horario: { trabaja: hoy.horario.trabaja, entrada: hoy.horario.entrada, salida: hoy.horario.salida },
       obligatoria,
       ventanas: obligatoria ? hoy.ventanas : null,
@@ -162,6 +169,9 @@ export class TimbradasService {
     const resolucion = resolverMarca(ya);
     if (!resolucion.ok) throw new ConflictException({ message: resolucion.mensaje, codigo: resolucion.motivo });
     const tipo = resolucion.tipo;
+    if (tipo === 'SALIDA' && (await this.prisma.permisoSalida.findFirst({ where: { userId, fechaDia, anuladoEn: null, hastaMin: null }, select: { id: true } }))) {
+      throw new ConflictException({ message: 'Tienes un permiso de salida abierto: cuando regreses, tu jefe registrará tu regreso y podrás timbrar tu salida.', codigo: 'PERMISO_ABIERTO' });
+    }
 
     // La foto debe ser una imagen subida por esta misma persona y no haberse usado en otra marca.
     const foto = await this.storage.inspectEvidence(dto.fotoUrl, { prefix: `rrhh/timbradas/${userId}/` });

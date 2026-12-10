@@ -289,7 +289,9 @@
       "rrhh-comunicaciones.publicar",
       "solicitudes.gestionar",
       "pagina.rrhh-solicitudes",
-      "rrhh-solicitudes.gestionar"
+      "rrhh-solicitudes.gestionar",
+      "rrhh.timbradas.permisos",
+      "rrhh-timbradas.equipo.permisos"
     ],
     "acciones": {
       "verTodasSucursales": true,
@@ -2151,7 +2153,9 @@
       "rrhh-comunicaciones.publicar",
       "solicitudes.gestionar",
       "pagina.rrhh-solicitudes",
-      "rrhh-solicitudes.gestionar"
+      "rrhh-solicitudes.gestionar",
+      "rrhh.timbradas.permisos",
+      "rrhh-timbradas.equipo.permisos"
     ],
     "acciones": {
       "verTodasSucursales": true,
@@ -2552,7 +2556,9 @@
       "rrhh-comunicaciones.publicar",
       "solicitudes.gestionar",
       "pagina.rrhh-solicitudes",
-      "rrhh-solicitudes.gestionar"
+      "rrhh-solicitudes.gestionar",
+      "rrhh.timbradas.permisos",
+      "rrhh-timbradas.equipo.permisos"
     ],
     "acciones": {
       "verTodasSucursales": true,

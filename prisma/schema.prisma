@@ -161,6 +161,7 @@ model User {
   entregasDotacion               EntregaDotacion[]
   horariosPersona                HorarioPersona[]
   horariosExcepcion              HorarioExcepcion[]
+  permisosSalida                 PermisoSalida[]
   tareasRrhhRecibidas            TareaRrhh[]                  @relation("TareaAsignadoA")
   tareasRrhhAsignadas            TareaRrhh[]                  @relation("TareaAsignadoPor")
   comunicadosRrhhCreados         ComunicadoRrhh[]             @relation("ComunicadoCreadoPor")
@@ -2283,6 +2284,28 @@ model HorarioExcepcion {
   @@index([userId, fecha])
   @@index([fecha])
   @@map("horarios_excepcion")
+}
+
+/// Salida con permiso dentro de la jornada: desde `desdeMin` la persona deja de contar horas. Si regresa, `hastaMin` es la hora del regreso y
+/// debe timbrar su salida; si no regresa (`hastaMin` nulo) no se le exige la salida y el día cuenta hasta `desdeMin`.
+/// Minutos del día en hora de Ecuador, como el resto de la evaluación.
+model PermisoSalida {
+  id           String    @id @default(uuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id])
+  fechaDia     DateTime  @db.Date
+  desdeMin     Int
+  hastaMin     Int?
+  motivo       String    @default("")
+  actorId      String
+  regresoPorId String?
+  createdAt    DateTime  @default(now())
+  anuladoEn    DateTime?
+  anuladoPorId String?
+
+  @@index([userId, fechaDia])
+  @@index([fechaDia])
+  @@map("permisos_salida")
 }
 
 /// Versión del ajuste general de timbradas (tolerancia de puntualidad y ventana de timbrada). Inmutable y con fecha de inicio, como el horario.
