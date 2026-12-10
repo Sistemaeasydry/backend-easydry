@@ -249,8 +249,29 @@ export interface EntradaEvaluacion {
   permisos?: PermisoMin[];
 }
 
-/** Minutos del permiso que caen dentro de [desde, hasta]. */
-const solape = (p: { desdeMin: number; hastaMin: number }, desde: number, hasta: number) => Math.max(0, Math.min(p.hastaMin, hasta) - Math.max(p.desdeMin, desde));
+/**
+ * Hora de almuerzo de todo el personal: no cuenta como tiempo trabajado ni programado (08:00 a 17:00 son 8 horas). Es una ventana fija:
+ * solo se descuenta lo que la jornada realmente cruza, y si un permiso con regreso ya cubre ese rato no se descuenta dos veces.
+ */
+export const ALMUERZO_DESDE_MIN = 13 * 60;
+export const ALMUERZO_HASTA_MIN = 14 * 60;
+
+/** Minutos de [desde, hasta] ocupados por la unión de los intervalos dados (sin contar dos veces lo que se solapa). */
+function minutosCubiertos(intervalos: ReadonlyArray<{ desdeMin: number; hastaMin: number }>, desde: number, hasta: number): number {
+  const recortados = intervalos
+    .map((i) => ({ a: Math.max(i.desdeMin, desde), b: Math.min(i.hastaMin, hasta) }))
+    .filter((i) => i.b > i.a)
+    .sort((x, y) => x.a - y.a);
+  let total = 0;
+  let fin = -Infinity;
+  for (const i of recortados) {
+    total += Math.max(0, i.b - Math.max(i.a, fin));
+    fin = Math.max(fin, i.b);
+  }
+  return total;
+}
+
+const ALMUERZO = { desdeMin: ALMUERZO_DESDE_MIN, hastaMin: ALMUERZO_HASTA_MIN };
 
 export function evaluarDia(x: EntradaEvaluacion): EvaluacionDia {
   const { dia, ajuste, entradaMin, salidaMin } = x;
@@ -270,15 +291,15 @@ export function evaluarDia(x: EntradaEvaluacion): EvaluacionDia {
 
   const e = aMinutos(dia.entrada);
   const s = aMinutos(dia.salida);
-  const comunes = { ...base, horario: { entrada: dia.entrada, salida: dia.salida }, horasProgramadas: dia.trabaja ? horas(s - e) : null };
+  const comunes = { ...base, horario: { entrada: dia.entrada, salida: dia.salida }, horasProgramadas: dia.trabaja ? horas(s - e - minutosCubiertos([ALMUERZO], e, s)) : null };
   // Para contar horas, una marca dentro de la tolerancia vale como la hora del horario (08:07 cuenta desde las 08:00). La salida
   // posterior a esa tolerancia cuenta tal cual. La hora real de cada marca se sigue mostrando.
   const contada = (marca: number, hora: number) => (dia.trabaja && Math.abs(marca - hora) <= ajuste.toleranciaMin ? hora : marca);
   const tramo = entradaMin != null && salidaMin != null && salidaMin > entradaMin
     ? { desde: contada(entradaMin, e), hasta: contada(salidaMin, s) }
     : sinSalida && sinRegreso!.desdeMin > entradaMin! ? { desde: contada(entradaMin!, e), hasta: sinRegreso!.desdeMin } : null;
-  // El tiempo fuera con permiso (con regreso) no cuenta ni como trabajado ni como horas dentro del horario.
-  const fuera = (desde: number, hasta: number) => conRegreso.reduce((t, p) => t + solape(p, desde, hasta), 0);
+  // El almuerzo y el tiempo fuera con permiso (con regreso) no cuentan ni como trabajado ni como horas dentro del horario.
+  const fuera = (desde: number, hasta: number) => minutosCubiertos([ALMUERZO, ...conRegreso], desde, hasta);
   const realesMin = tramo ? Math.max(0, tramo.hasta - tramo.desde - fuera(tramo.desde, tramo.hasta)) : null;
   const dentroDesde = tramo ? Math.max(tramo.desde, e) : 0;
   const dentroHasta = tramo ? Math.min(tramo.hasta, s) : 0;

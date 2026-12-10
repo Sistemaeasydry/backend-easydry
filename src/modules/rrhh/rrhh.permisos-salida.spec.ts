@@ -84,8 +84,8 @@ describe('Salida con permiso (base real)', () => {
     expect(await dia('lavador')).toMatchObject({ estado: 'EN_CURSO' });
     a('20:30'); // 15:30
     expect(await marcar('lavador')).toMatchObject({ tipo: 'SALIDA' });
-    // 08:30 a 15:30 = 7 h, menos 1 h 30 min fuera (12:00 a 13:30) = 5 h 30 min
-    expect(await dia('lavador')).toMatchObject({ horasReales: 5.5, minutosPermiso: 90, permisos: [{ id, desde: '12:00', hasta: '13:30' }] });
+    // 08:30 a 15:30 = 7 h, menos lo que cubren juntos el permiso (12:00 a 13:30) y el almuerzo (13:00 a 14:00): de 12:00 a 14:00 = 2 h → 5 h
+    expect(await dia('lavador')).toMatchObject({ horasReales: 5, minutosPermiso: 90, permisos: [{ id, desde: '12:00', hasta: '13:30' }] });
   });
 
   it('un permiso se anula: vuelve a contar el tiempo, y ya con la salida marcada no se da otro', async () => {
@@ -94,6 +94,7 @@ describe('Salida con permiso (base real)', () => {
     const { id } = await env.prisma.permisoSalida.findFirstOrThrow({ where: { userId: ids.lavador, anuladoEn: null } });
     await permisos.anular({ id }, actores.admin);
     await expect(permisos.anular({ id }, actores.admin)).rejects.toThrow(/no existe/);
-    expect(await dia('lavador')).toMatchObject({ horasReales: 7, minutosPermiso: null, permisos: [] });
+    // sin permiso solo queda el almuerzo: 7 h menos 1 h
+    expect(await dia('lavador')).toMatchObject({ horasReales: 6, minutosPermiso: null, permisos: [] });
   });
 });

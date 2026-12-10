@@ -76,6 +76,17 @@ describe('horario por defecto y validaciones', () => {
       .toMatchObject({ estado: 'REGISTRADO', observaciones: ['CON_PERMISO'], horasReales: 3 });
   });
 
+  it('la hora de almuerzo (13:00 a 14:00) no cuenta: 08:00 a 17:00 son 8 horas, y quien sale antes del almuerzo no pierde nada', () => {
+    const jornada: DiaHorario = { trabaja: true, entrada: '08:00', salida: '17:00' };
+    expect(evaluarDia({ dia: jornada, ajuste: AJUSTE_POR_DEFECTO, entradaMin: h('08:00'), salidaMin: h('17:00') })).toMatchObject({ horasProgramadas: 8, horasReales: 8, horasDentroHorario: 8 });
+    expect(evaluarDia({ dia: jornada, ajuste: AJUSTE_POR_DEFECTO, entradaMin: h('08:00'), salidaMin: h('12:30') })).toMatchObject({ horasReales: 4.5 }); // no llegó al almuerzo
+    expect(evaluarDia({ dia: jornada, ajuste: AJUSTE_POR_DEFECTO, entradaMin: h('08:00'), salidaMin: h('13:30') })).toMatchObject({ horasReales: 5 }); // media hora de almuerzo cruzada
+    // un permiso con regreso que cubre el almuerzo no lo descuenta dos veces: 08:00 a 17:00 (9 h) menos 12:00 a 15:00 (3 h) = 6 h
+    expect(evaluarDia({ dia: jornada, ajuste: AJUSTE_POR_DEFECTO, entradaMin: h('08:00'), salidaMin: h('17:00'), permisos: [{ desdeMin: h('12:00'), hastaMin: h('15:00') }] })).toMatchObject({ horasReales: 6, minutosPermiso: 180 });
+    // un horario de medio día que no cruza el almuerzo conserva todas sus horas
+    expect(evaluarDia({ dia: { trabaja: true, entrada: '08:00', salida: '13:00' }, ajuste: AJUSTE_POR_DEFECTO, entradaMin: null, salidaMin: null })).toMatchObject({ horasProgramadas: 5 });
+  });
+
   it('rechaza semanas incompletas, horas mal escritas y turnos que cruzan la medianoche', () => {
     expect(validarSemana(HORARIO_POR_DEFECTO.slice(0, 6))).toMatch(/7 días/);
     expect(validarSemana(HORARIO_POR_DEFECTO.map((d, i) => (i === 2 ? { ...d, entrada: '8:00' } : d)))).toMatch(/miércoles.*HH:mm/);
@@ -155,25 +166,25 @@ describe('evaluarDia · horas con tolerancia y minutos después de la salida', (
 
   it('dentro de los 10 min en ambas marcas cuenta la jornada completa', () => {
     for (const [e, s] of [['08:07', '16:55'], ['08:10', '16:50'], ['07:50', '17:00']]) {
-      expect(ev(e, s), `${e}-${s}`).toMatchObject({ horasReales: 9, horasDentroHorario: 9, entradaReal: e, salidaReal: s });
+      expect(ev(e, s), `${e}-${s}`).toMatchObject({ horasReales: 8, horasDentroHorario: 8, entradaReal: e, salidaReal: s });
     }
   });
 
   it('fuera de los 10 min se cuenta la hora real de esa marca', () => {
-    expect(ev('08:11', '17:00')).toMatchObject({ horasReales: 8.82, horasDentroHorario: 8.82 });
-    expect(ev('08:00', '16:49')).toMatchObject({ horasReales: 8.82, horasDentroHorario: 8.82 });
+    expect(ev('08:11', '17:00')).toMatchObject({ horasReales: 7.82, horasDentroHorario: 7.82 });
+    expect(ev('08:00', '16:49')).toMatchObject({ horasReales: 7.82, horasDentroHorario: 7.82 });
   });
 
   it('las horas programadas son las del horario, haya o no marcas; un día libre no tiene', () => {
-    expect(ev('08:30', '17:30')).toMatchObject({ horasProgramadas: 9 });
+    expect(ev('08:30', '17:30')).toMatchObject({ horasProgramadas: 8 });
     const sinMarcas = { dia, ajuste: AJUSTE_POR_DEFECTO, entradaMin: null, salidaMin: null };
-    expect(evaluarDia(sinMarcas)).toMatchObject({ estado: 'SIN_MARCA', horasProgramadas: 9 });
+    expect(evaluarDia(sinMarcas)).toMatchObject({ estado: 'SIN_MARCA', horasProgramadas: 8 });
     expect(evaluarDia({ ...sinMarcas, dia: { ...dia, trabaja: false } })).toMatchObject({ estado: 'DIA_LIBRE', horasProgramadas: null });
   });
 
   it('muestra todos los minutos después de la salida; pasada la tolerancia suman al tiempo trabajado, no al horario', () => {
-    expect(ev('08:00', '17:07')).toMatchObject({ minutosDespuesSalida: 7, horasReales: 9, horasDentroHorario: 9 });
-    expect(ev('08:00', '17:30')).toMatchObject({ minutosDespuesSalida: 30, horasReales: 9.5, horasDentroHorario: 9 });
+    expect(ev('08:00', '17:07')).toMatchObject({ minutosDespuesSalida: 7, horasReales: 8, horasDentroHorario: 8 });
+    expect(ev('08:00', '17:30')).toMatchObject({ minutosDespuesSalida: 30, horasReales: 8.5, horasDentroHorario: 8 });
     expect(ev('08:00', '16:55')).toMatchObject({ minutosDespuesSalida: 0 });
   });
 });
@@ -184,23 +195,23 @@ describe('evaluarDia', () => {
 
   it('cumple si entra y sale dentro de ±10 min, con las dos cifras de horas', () => {
     const r = ev('08:07', '14:55');
-    expect(r).toMatchObject({ estado: 'CUMPLE', observaciones: [], minutosEntrada: 7, minutosSalida: -5, horasReales: 7, horasDentroHorario: 7, minutosDespuesSalida: 0 });
+    expect(r).toMatchObject({ estado: 'CUMPLE', observaciones: [], minutosEntrada: 7, minutosSalida: -5, horasReales: 6, horasDentroHorario: 6, minutosDespuesSalida: 0 });
     expect(ev('07:50', '15:10').estado).toBe('CUMPLE');
   });
 
   it('atraso: entra más de 10 min tarde; las horas dentro del horario descuentan el atraso', () => {
     const r = ev('08:40', '15:00');
-    expect(r).toMatchObject({ estado: 'ATRASO', minutosEntrada: 40, horasReales: 6.33, horasDentroHorario: 6.33 });
+    expect(r).toMatchObject({ estado: 'ATRASO', minutosEntrada: 40, horasReales: 5.33, horasDentroHorario: 5.33 });
   });
 
   it('entrada temprana: las horas reales suben pero las del horario no', () => {
     const r = ev('07:00', '15:00');
-    expect(r).toMatchObject({ estado: 'ENTRADA_TEMPRANA', horasReales: 8, horasDentroHorario: 7 });
+    expect(r).toMatchObject({ estado: 'ENTRADA_TEMPRANA', horasReales: 7, horasDentroHorario: 6 });
   });
 
   it('salida anticipada y salida tardía', () => {
-    expect(ev('08:00', '13:30')).toMatchObject({ estado: 'SALIDA_ANTICIPADA', minutosSalida: -90, horasReales: 5.5, horasDentroHorario: 5.5 });
-    expect(ev('08:00', '16:30')).toMatchObject({ estado: 'SALIDA_TARDIA', horasReales: 8.5, horasDentroHorario: 7 });
+    expect(ev('08:00', '13:30')).toMatchObject({ estado: 'SALIDA_ANTICIPADA', minutosSalida: -90, horasReales: 5, horasDentroHorario: 5 });
+    expect(ev('08:00', '16:30')).toMatchObject({ estado: 'SALIDA_TARDIA', horasReales: 7.5, horasDentroHorario: 6 });
   });
 
   it('un día puede traer más de una observación; el estado es la primera', () => {

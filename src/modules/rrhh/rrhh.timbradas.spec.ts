@@ -359,7 +359,7 @@ describe('TimbradasService (base real)', () => {
     a(TRES_Y_MEDIA);
     const r = await service.mias({ desde: '2031-03-09', hasta: '2031-03-10' }, actores.lavador);
     expect(r.evaluacion.map((e) => [e.dia, e.estado])).toEqual([['2031-03-09', 'SIN_MARCA'], ['2031-03-10', 'ATRASO']]);
-    expect(r.evaluacion[1]).toMatchObject({ observaciones: ['ATRASO', 'SALIDA_ANTICIPADA'], entradaReal: '08:30', salidaReal: '15:30', minutosEntrada: 30, minutosSalida: -90, horasReales: 7, horasDentroHorario: 7 });
+    expect(r.evaluacion[1]).toMatchObject({ observaciones: ['ATRASO', 'SALIDA_ANTICIPADA'], entradaReal: '08:30', salidaReal: '15:30', minutosEntrada: 30, minutosSalida: -90, horasReales: 6, horasDentroHorario: 6 });
   });
 
   it('un día anterior a los ajustes no se evalúa', async () => {
