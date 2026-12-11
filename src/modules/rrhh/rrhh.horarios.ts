@@ -180,6 +180,24 @@ export function puntualidadDe(minutoMarca: number, minutoHorario: number, tolera
   return minutoMarca > minutoHorario + toleranciaMin ? 'ATRASADO' : 'A_TIEMPO';
 }
 
+// ───────────────────────── Permiso que cambia la entrada ─────────────────────────
+
+/** Tramo del día (minutos, hora de Ecuador) cubierto por un permiso aprobado. */
+export interface TramoPermiso { desdeMin: number; hastaMin: number }
+
+/**
+ * Un permiso aprobado que empieza a la hora de entrada (o antes) y termina durante la jornada mueve la entrada de ese día a la hora en que
+ * termina: la persona no debe timbrar a la hora original ni se le cuenta atraso. Los permisos que no cubren la entrada, o que cubren
+ * toda la jornada, no cambian nada. Devuelve el horario del día (el mismo objeto si no hay cambio) y la entrada original si se movió.
+ */
+export function aplicarPermisoDeEntrada(dia: DiaHorario, permisos: readonly TramoPermiso[] | undefined): { dia: DiaHorario; entradaOriginal: string | null } {
+  if (!dia.trabaja || !permisos?.length) return { dia, entradaOriginal: null };
+  const e = aMinutos(dia.entrada);
+  const s = aMinutos(dia.salida);
+  const nueva = permisos.filter((p) => p.desdeMin <= e && p.hastaMin > e && p.hastaMin < s).reduce<number | null>((m, p) => (m == null || p.hastaMin > m ? p.hastaMin : m), null);
+  return nueva == null ? { dia, entradaOriginal: null } : { dia: { ...dia, entrada: aHHMM(nueva) }, entradaOriginal: dia.entrada };
+}
+
 // ───────────────────────── Evaluación del día ─────────────────────────
 
 export type EstadoDia =

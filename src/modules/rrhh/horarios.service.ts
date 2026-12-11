@@ -9,6 +9,8 @@ import {
   AJUSTE_POR_DEFECTO,
   aHHMM,
   aMinutos,
+  aplicarPermisoDeEntrada,
+  type TramoPermiso,
   esFechaValida,
   esFinDeSemana,
   FINES_DE_SEMANA_MAX_DIAS_ADELANTE,
@@ -66,7 +68,7 @@ export class HorariosService {
   // ───────────────────────── Lo que rige un día ─────────────────────────
 
   /** Horario del día y ajuste vigente para una persona: lo que necesita la timbrada. */
-  async contextoDe(userId: string, diaStr: string): Promise<{ dia: DiaHorario; ajuste: AjusteHorario }> {
+  async contextoDe(userId: string, diaStr: string): Promise<{ dia: DiaHorario; ajuste: AjusteHorario; entradaOriginal: string | null }> {
     const [versiones, ajustes, excepcion] = await Promise.all([
       this.prisma.horarioPersona.findMany({ where: { userId, vigenteDesde: { lte: diaComoFecha(diaStr) } } }),
       this.prisma.ajusteHorario.findMany({ where: { vigenteDesde: { lte: diaComoFecha(diaStr) } } }),
@@ -75,14 +77,42 @@ export class HorariosService {
     const semana = semanaDe(versionVigente(versiones, diaStr), diaStr);
     // Un fin de semana activado solo por esa fecha manda sobre el horario semanal de ese día.
     const base: DiaHorario = excepcion ? { trabaja: true, entrada: excepcion.entrada, salida: excepcion.salida } : semana[indiceDiaSemana(diaStr)];
-    return { dia: base, ajuste: ajusteDe(versionVigente(ajustes, diaStr)) ?? AJUSTE_POR_DEFECTO };
+    // Un permiso aprobado desde la hora de entrada mueve la entrada de ese día a la hora en que termina.
+    const permisos = (await this.permisosDeEntrada([userId], diaStr, diaStr)).get(`${userId}|${diaStr}`);
+    const { dia: efectivo, entradaOriginal } = aplicarPermisoDeEntrada(base, permisos);
+    return { dia: efectivo, ajuste: ajusteDe(versionVigente(ajustes, diaStr)) ?? AJUSTE_POR_DEFECTO, entradaOriginal };
+  }
+
+  /**
+   * Permisos aprobados (solicitudes) de unas personas, recortados a cada día del rango: userId|día → tramos en minutos de Ecuador.
+   * Un permiso que sigue en otro día cubre ese día hasta la medianoche, y entonces no mueve la entrada (cubre la jornada).
+   */
+  async permisosDeEntrada(ids: string[], primero: string, ultimo: string): Promise<Map<string, TramoPermiso[]>> {
+    const salida = new Map<string, TramoPermiso[]>();
+    if (!ids.length) return salida;
+    const filas = await this.prisma.solicitudRrhh.findMany({
+      where: { solicitanteId: { in: ids }, tipo: 'PERMISO', estado: 'APROBADA', desde: { lte: new Date(`${sumarDias(ultimo, 2)}T00:00:00.000Z`) }, hasta: { gte: new Date(`${sumarDias(primero, -2)}T00:00:00.000Z`) } },
+      select: { solicitanteId: true, desde: true, hasta: true },
+    });
+    for (const f of filas) {
+      if (!f.desde || !f.hasta) continue;
+      const a = fechaEnEcuador(f.desde);
+      const b = fechaEnEcuador(f.hasta);
+      for (let d = a.dia < primero ? primero : a.dia; d <= b.dia && d <= ultimo; d = sumarDias(d, 1)) {
+        const desdeMin = d === a.dia ? a.hora * 60 + a.minuto : 0;
+        const hastaMin = d === b.dia ? b.hora * 60 + b.minuto : 24 * 60;
+        const k = `${f.solicitanteId}|${d}`;
+        salida.set(k, [...(salida.get(k) ?? []), { desdeMin, hastaMin }]);
+      }
+    }
+    return salida;
   }
 
   /** Lo que la pantalla de timbrar muestra: el horario de hoy, las ventanas y el ajuste. */
   async resumenHoy(userId: string, ahora = new Date()) {
     const h = this.hoy(ahora);
-    const { dia: d, ajuste } = await this.contextoDe(userId, h.dia);
-    return { dia: h.dia, horario: d, ajuste, ventanas: d.trabaja ? ventanasDe() : null };
+    const { dia: d, ajuste, entradaOriginal } = await this.contextoDe(userId, h.dia);
+    return { dia: h.dia, horario: d, ajuste, ventanas: d.trabaja ? ventanasDe() : null, entradaOriginal };
   }
 
   // ───────────────────────── Evaluación ─────────────────────────
@@ -105,6 +135,7 @@ export class HorariosService {
       marcas ? Promise.resolve(marcas) : this.prisma.timbrada.findMany({ where: { userId: { in: ids }, fechaDia: { gte: diaComoFecha(primero), lte: diaComoFecha(ultimo) } }, select: { userId: true, tipo: true, fechaDia: true, marcadaEn: true } }),
       this.prisma.permisoSalida.findMany({ where: { userId: { in: ids }, anuladoEn: null, fechaDia: { gte: diaComoFecha(primero), lte: diaComoFecha(ultimo) } }, orderBy: { desdeMin: 'asc' } }),
     ]);
+    const entradasConPermiso = await this.permisosDeEntrada(ids, primero, ultimo);
     const permisosPorDia = new Map<string, PermisoMin[]>(); // userId|dia → permisos
     for (const x of permisosDb) {
       const k = `${x.userId}|${dia(x.fechaDia)}`;
@@ -128,11 +159,12 @@ export class HorariosService {
         const semana = semanaDe(versionVigente(propias, d), d);
         const aplica = ajuste && d >= creada;
         const extra = excepciones.get(claveExcepcion(p.id, d));
+        const base = extra ? { trabaja: true, entrada: extra.entrada, salida: extra.salida } : semana[indiceDiaSemana(d)];
         filas.push({
           userId: p.id,
           dia: d,
           ...evaluarDia({
-            dia: aplica ? (extra ? { trabaja: true, entrada: extra.entrada, salida: extra.salida } : semana[indiceDiaSemana(d)]) : null,
+            dia: aplica ? aplicarPermisoDeEntrada(base, entradasConPermiso.get(`${p.id}|${d}`)).dia : null,
             ajuste: aplica ? ajuste : null,
             entradaMin: minutoDeMarca.get(`${p.id}|${d}|ENTRADA`) ?? null,
             salidaMin: minutoDeMarca.get(`${p.id}|${d}|SALIDA`) ?? null,
@@ -408,6 +440,7 @@ export class HorariosService {
     const ajuste = ajusteDe(versionVigente(ajustes as VersionAjuste[], h.dia));
     if (!ajuste) return 0;
     const extras = await this.excepcionesEn(personas.map((p) => p.id), h.dia, h.dia);
+    const entradasConPermiso = await this.permisosDeEntrada(personas.map((p) => p.id), h.dia, h.dia);
     // El día en que se activan los horarios nadie tuvo el día completo para marcar: las alertas empiezan al día siguiente.
     const activacion = (ajustes as VersionAjuste[]).map((x) => dia(x.vigenteDesde)).sort()[0];
     if (h.dia <= activacion) return 0;
@@ -416,10 +449,11 @@ export class HorariosService {
     for (const p of personas) {
       if (fechaEnEcuador(p.createdAt).dia > h.dia) continue;
       const extra = extras.get(claveExcepcion(p.id, h.dia));
-      const d: DiaHorario = extra ? { trabaja: true, entrada: extra.entrada, salida: extra.salida } : semanaDe(versionVigente((versiones as VersionHorario[]).filter((v) => v.userId === p.id), h.dia), h.dia)[indiceDiaSemana(h.dia)];
+      const base: DiaHorario = extra ? { trabaja: true, entrada: extra.entrada, salida: extra.salida } : semanaDe(versionVigente((versiones as VersionHorario[]).filter((v) => v.userId === p.id), h.dia), h.dia)[indiceDiaSemana(h.dia)];
+      const d = aplicarPermisoDeEntrada(base, entradasConPermiso.get(`${p.id}|${h.dia}`)).dia;
       if (!d.trabaja) continue;
       const tipos = porPersona.get(p.id) ?? new Set<string>();
-      if (tipos.size === 0 && h.minuto >= MEDIODIA_MIN) {
+      if (tipos.size === 0 && h.minuto >= Math.max(MEDIODIA_MIN, aMinutos(d.entrada))) {
         if (await this.avisar(p, h.dia, 'SIN_MARCA', 'Día sin marcas',
           `No registraste ninguna marca hoy (${h.dia}) y ya pasó el mediodía. Todavía puedes timbrar tu entrada.`,
           `{nombre} no registró ninguna marca hoy (${h.dia}) y ya pasó el mediodía.`)) avisadas++;

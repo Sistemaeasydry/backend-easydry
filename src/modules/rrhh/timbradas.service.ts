@@ -141,6 +141,8 @@ export class TimbradasService {
       horario: { trabaja: hoy.horario.trabaja, entrada: hoy.horario.entrada, salida: hoy.horario.salida },
       obligatoria,
       ventanas: obligatoria ? hoy.ventanas : null,
+      /** Hora de entrada del horario antes de que un permiso aprobado la moviera; null si no hay permiso. */
+      entradaOriginal: hoy.entradaOriginal,
       toleranciaMin: hoy.ajuste.toleranciaMin,
       ventanaMin: hoy.ajuste.ventanaMin,
       marcasHoy: marcas.map((m) => ({ id: m.id, tipo: m.tipo, marcadaEn: m.marcadaEn, verificacion: m.verificacion, distanciaM: m.distanciaM })),
