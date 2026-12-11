@@ -119,7 +119,7 @@ export class TimbradasService {
       this.sitiosDe(user, modo),
       this.prisma.timbrada.findMany({ where: { userId: String(user.id), fechaDia: diaComoFecha(f.dia) }, orderBy: { marcadaEn: 'asc' } }),
       this.horarios.resumenHoy(String(user.id), ahora),
-      this.prisma.permisoSalida.findMany({ where: { userId: String(user.id), fechaDia: diaComoFecha(f.dia), anuladoEn: null }, orderBy: { desdeMin: 'asc' } }),
+      this.prisma.permisoSalida.findMany({ where: { userId: String(user.id), fechaDia: diaComoFecha(f.dia), anuladoEn: null, deEntrada: false }, orderBy: { desdeMin: 'asc' } }),
     ]);
     // Qué marca correspondería ahora: null si hoy es día libre o si esa marca ya se registró.
     const yaMarcado = { entrada: marcas.some((m) => m.tipo === 'ENTRADA'), salida: marcas.some((m) => m.tipo === 'SALIDA') };

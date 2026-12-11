@@ -3,7 +3,8 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { resolverAlcance } from '../../common/permisos/alcance.js';
 import { apellidosNombres } from '../../common/utils/nombre-persona.js';
-import type { AnularPermisoSalidaDto, OtorgarPermisoSalidaDto, RegresoPermisoSalidaDto } from './dto/rrhh.dto.js';
+import { HorariosService } from './horarios.service.js';
+import type { AnularPermisoSalidaDto, OtorgarPermisoEntradaDto, OtorgarPermisoSalidaDto, RegresoPermisoSalidaDto } from './dto/rrhh.dto.js';
 import { aHHMM, aMinutos } from './rrhh.horarios.js';
 import { diaComoFecha, fechaEnEcuador, personaEnEquipo } from './rrhh.reglas.js';
 
@@ -19,6 +20,7 @@ export class PermisosSalidaService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
+    private readonly horarios: HorariosService,
   ) {}
 
   private ahora() {
@@ -67,6 +69,34 @@ export class PermisosSalidaService {
     const creado = await this.prisma.permisoSalida.create({ data: { userId: persona.id, fechaDia, desdeMin, motivo: (dto.motivo ?? '').trim(), actorId: String(user.id) } });
     void this.avisar(persona.id, 'Salida con permiso', `Se registró tu salida con permiso desde las ${dto.desde}. Desde esa hora no cuentan tus horas. Si regresas, se registrará tu regreso y deberás timbrar tu salida.`, creado.id);
     return { id: creado.id, mensaje: `${apellidosNombres(persona)} salió con permiso desde las ${dto.desde}.` };
+  }
+
+  /**
+   * Permiso de entrada: por la mañana, antes de que la persona marque, se le da permiso hasta una hora. Esa hora pasa a ser su entrada de hoy:
+   * no se le cuenta atraso ni falta de marca, y cuando llegue timbra como siempre.
+   */
+  async otorgarEntrada(dto: OtorgarPermisoEntradaDto, user: any) {
+    const persona = await this.personaEnMiAlcance(dto.userId, user);
+    if (persona.estado !== 1) throw new BadRequestException('Esta persona no está activa.');
+    const hoy = this.ahora();
+    const fechaDia = diaComoFecha(hoy.dia);
+    const [marcas, previos, ctx] = await Promise.all([
+      this.prisma.timbrada.findFirst({ where: { userId: persona.id, fechaDia }, select: { id: true } }),
+      this.prisma.permisoSalida.findFirst({ where: { userId: persona.id, fechaDia, anuladoEn: null, deEntrada: true }, select: { id: true } }),
+      this.horarios.contextoDe(persona.id, hoy.dia),
+    ]);
+    if (marcas) throw new BadRequestException(`${apellidosNombres(persona)} ya marcó hoy: el permiso de entrada se da antes de que marque.`);
+    if (previos) throw new ConflictException('Ya tiene un permiso de entrada hoy: anúlalo para dar otro.');
+    if (!ctx.dia.trabaja) throw new BadRequestException('Hoy es su día libre: no tiene hora de entrada.');
+    // Si otro permiso ya movió su entrada, el nuevo parte de la entrada original del horario.
+    const entrada = aMinutos(ctx.entradaOriginal ?? ctx.dia.entrada);
+    const hastaMin = aMinutos(dto.hasta);
+    if (hastaMin <= entrada) throw new BadRequestException(`La hora de entrada con permiso debe ser posterior a su entrada (${aHHMM(entrada)}).`);
+    if (hastaMin >= aMinutos(ctx.dia.salida)) throw new BadRequestException(`La hora de entrada con permiso debe ser antes de su salida (${ctx.dia.salida}).`);
+
+    const creado = await this.prisma.permisoSalida.create({ data: { userId: persona.id, fechaDia, desdeMin: entrada, hastaMin, deEntrada: true, motivo: (dto.motivo ?? '').trim(), actorId: String(user.id) } });
+    void this.avisar(persona.id, 'Permiso de entrada', `Se registró tu permiso: hoy tu hora de entrada es a las ${dto.hasta}. No debes timbrar antes; timbra cuando llegues.`, creado.id);
+    return { id: creado.id, mensaje: `${apellidosNombres(persona)} entra hoy a las ${dto.hasta} con permiso.` };
   }
 
   async regreso(dto: RegresoPermisoSalidaDto, user: any) {

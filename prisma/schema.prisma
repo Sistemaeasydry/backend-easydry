@@ -2299,6 +2299,9 @@ model PermisoSalida {
   motivo       String    @default("")
   actorId      String
   regresoPorId String?
+  /// true = permiso de entrada: se dio por la mañana, antes de que la persona marcara; `desdeMin` es la entrada del horario y `hastaMin` la hora
+  /// a la que entra, que pasa a ser su entrada de ese día.
+  deEntrada    Boolean   @default(false)
   createdAt    DateTime  @default(now())
   anuladoEn    DateTime?
   anuladoPorId String?

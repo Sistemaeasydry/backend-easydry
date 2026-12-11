@@ -38,7 +38,7 @@ const nombreDe = (u: { name?: string | null; lastname?: string | null } | null |
 interface VersionHorario { id: string; userId: string; vigenteDesde: Date; dias: unknown; motivo: string; actorId: string; createdAt: Date }
 interface VersionAjuste { id: string; vigenteDesde: Date; toleranciaMin: number; ventanaMin: number; motivo: string; actorId: string; createdAt: Date }
 export interface MarcaDia { userId: string; tipo: string; fechaDia: Date; marcadaEn: Date }
-export type FilaEvaluacion = EvaluacionDia & { userId: string; dia: string };
+export type FilaEvaluacion = EvaluacionDia & { userId: string; dia: string; permisoEntrada: { id: string; hasta: string } | null };
 
 /** Semana de una versión; sin versión rige el horario por defecto que había ese día (`diaStr`, AAAA-MM-DD). */
 const semanaDe = (v: { dias: unknown } | null | undefined, diaStr: string): SemanaHorario => (v && Array.isArray(v.dias) ? (v.dias as SemanaHorario) : horarioPorDefectoDe(diaStr));
@@ -94,6 +94,12 @@ export class HorariosService {
       where: { solicitanteId: { in: ids }, tipo: 'PERMISO', estado: 'APROBADA', desde: { lte: new Date(`${sumarDias(ultimo, 2)}T00:00:00.000Z`) }, hasta: { gte: new Date(`${sumarDias(primero, -2)}T00:00:00.000Z`) } },
       select: { solicitanteId: true, desde: true, hasta: true },
     });
+    // Los permisos de entrada que dio el jefe por la mañana (no tienen solicitud) mueven la entrada igual.
+    const dados = await this.prisma.permisoSalida.findMany({ where: { userId: { in: ids }, deEntrada: true, anuladoEn: null, hastaMin: { not: null }, fechaDia: { gte: diaComoFecha(primero), lte: diaComoFecha(ultimo) } }, select: { userId: true, fechaDia: true, desdeMin: true, hastaMin: true } });
+    for (const x of dados) {
+      const k = `${x.userId}|${dia(x.fechaDia)}`;
+      salida.set(k, [...(salida.get(k) ?? []), { desdeMin: x.desdeMin, hastaMin: x.hastaMin! }]);
+    }
     for (const f of filas) {
       if (!f.desde || !f.hasta) continue;
       const a = fechaEnEcuador(f.desde);
@@ -137,8 +143,10 @@ export class HorariosService {
     ]);
     const entradasConPermiso = await this.permisosDeEntrada(ids, primero, ultimo);
     const permisosPorDia = new Map<string, PermisoMin[]>(); // userId|dia → permisos
+    const entradaDada = new Map<string, { id: string; hasta: string }>(); // userId|dia → permiso de entrada que dio el jefe
     for (const x of permisosDb) {
       const k = `${x.userId}|${dia(x.fechaDia)}`;
+      if (x.deEntrada) { if (x.hastaMin != null) entradaDada.set(k, { id: x.id, hasta: aHHMM(x.hastaMin) }); continue; }
       permisosPorDia.set(k, [...(permisosPorDia.get(k) ?? []), { id: x.id, desdeMin: x.desdeMin, hastaMin: x.hastaMin }]);
     }
 
@@ -172,6 +180,7 @@ export class HorariosService {
             obligatoria: p.obligatoria,
             permisos: permisosPorDia.get(`${p.id}|${d}`),
           }),
+          permisoEntrada: entradaDada.get(`${p.id}|${d}`) ?? null,
         });
       }
     }
@@ -233,7 +242,7 @@ export class HorariosService {
     const idsEquipo = personas.map((p) => p.id);
     const [marcasHoy, permisosHoy] = await Promise.all([
       this.prisma.timbrada.findMany({ where: { userId: { in: idsEquipo }, fechaDia: diaComoFecha(h.dia) }, select: { userId: true, tipo: true, marcadaEn: true } }),
-      this.prisma.permisoSalida.findMany({ where: { userId: { in: idsEquipo }, fechaDia: diaComoFecha(h.dia), anuladoEn: null }, orderBy: { desdeMin: 'asc' } }),
+      this.prisma.permisoSalida.findMany({ where: { userId: { in: idsEquipo }, fechaDia: diaComoFecha(h.dia), anuladoEn: null, deEntrada: false }, orderBy: { desdeMin: 'asc' } }),
     ]);
     const hhmm = (d: Date) => { const f = fechaEnEcuador(d); return aHHMM(f.hora * 60 + f.minuto); };
     return {

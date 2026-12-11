@@ -17,6 +17,7 @@ import {
   CompletarTareaDto,
   AnularPermisoSalidaDto,
   ConsultarTimbradasDto,
+  OtorgarPermisoEntradaDto,
   OtorgarPermisoSalidaDto,
   RegresoPermisoSalidaDto,
   CrearTareaDto,
@@ -189,6 +190,14 @@ export class RrhhController {
   @ApiOperation({ summary: 'Registrar que una persona salió con permiso desde una hora (deja de contar horas)' })
   otorgarPermisoSalida(@Body() dto: OtorgarPermisoSalidaDto, @CurrentUser() user: any) {
     return this.permisosSalida.otorgar(dto, user);
+  }
+
+  @Permiso(...PERMISOS_SALIDA_CON_PERMISO)
+  @Post('timbradas/permiso-entrada/otorgar')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Dar permiso de entrada: su entrada de hoy pasa a la hora indicada (antes de que marque)' })
+  otorgarPermisoEntrada(@Body() dto: OtorgarPermisoEntradaDto, @CurrentUser() user: any) {
+    return this.permisosSalida.otorgarEntrada(dto, user);
   }
 
   @Permiso(...PERMISOS_SALIDA_CON_PERMISO)

@@ -28,7 +28,7 @@ describe('Salida con permiso (base real)', () => {
     env = await abrirEntorno();
     const horarios = new HorariosService(env.prisma as never, env.notificaciones());
     timbradas = new TimbradasService(env.prisma as never, storage as never, env.notificaciones(), horarios);
-    permisos = new PermisosSalidaService(env.prisma as never, env.notificaciones());
+    permisos = new PermisosSalidaService(env.prisma as never, env.notificaciones(), horarios);
     const region = await env.region('RRHH-PS');
     const agencia = await env.agencia('rrhh-ps-a', { regionId: region.id });
     await env.prisma.agencia.update({ where: { id: agencia.id }, data: { ...QUITO, radioTimbradaM: 100 } });
@@ -55,6 +55,20 @@ describe('Salida con permiso (base real)', () => {
   it('no se da permiso a quien aún no marcó su entrada', async () => {
     a('17:30');
     await expect(permisos.otorgar({ userId: ids.sinEntrada, desde: '12:00' }, actores.admin)).rejects.toThrow(/aún no marcó su entrada/);
+  });
+
+  it('permiso de entrada: la entrada del día pasa a la hora del permiso y llegar a esa hora no es atraso', async () => {
+    a('13:10'); // 08:10, antes de que marque
+    await expect(permisos.otorgarEntrada({ userId: ids.sinEntrada, hasta: '07:30' }, actores.admin)).rejects.toThrow(/posterior a su entrada/);
+    await permisos.otorgarEntrada({ userId: ids.sinEntrada, hasta: '10:00' }, actores.admin);
+    await expect(permisos.otorgarEntrada({ userId: ids.sinEntrada, hasta: '11:00' }, actores.admin)).rejects.toThrow(/Ya tiene un permiso de entrada/);
+    a('15:05'); // 10:05
+    await marcar('sinEntrada');
+    const d = await dia('sinEntrada');
+    expect(d.horario?.entrada).toBe('10:00');
+    expect(d.puntualidadEntrada).toBe('A_TIEMPO');
+    expect(d.observaciones).not.toContain('ATRASO');
+    await expect(permisos.otorgarEntrada({ userId: ids.sinEntrada, hasta: '11:00' }, actores.admin)).rejects.toThrow(/ya marcó/);
   });
 
   it('con permiso sin regreso: las horas cuentan hasta la hora del permiso y no puede timbrar la salida', async () => {

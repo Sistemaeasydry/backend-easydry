@@ -558,6 +558,20 @@ export class OtorgarPermisoSalidaDto {
   motivo?: string;
 }
 
+export class OtorgarPermisoEntradaDto {
+  @IsUUID()
+  userId!: string;
+
+  /** Hora (HH:mm, Ecuador) a la que entra con el permiso: pasa a ser su hora de entrada de hoy. */
+  @Matches(HORA, { message: 'La hora debe tener el formato HH:mm.' })
+  hasta!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  motivo?: string;
+}
+
 export class RegresoPermisoSalidaDto {
   @IsUUID()
   id!: string;
