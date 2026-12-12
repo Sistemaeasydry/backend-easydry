@@ -2,16 +2,21 @@
  * Reglas puras de RRHH · Solicitudes (sin base de datos). Las pruebas las cubren una por una; el servicio solo las aplica.
  */
 
-export type TipoSolicitud = 'PERMISO' | 'VACACIONES' | 'PAGO_VACACIONES' | 'ADELANTO';
+/** `ADELANTO` es el «anticipo sueldo» (el código se conserva para no migrar las solicitudes ya enviadas). */
+export type TipoSolicitud = 'PERMISO' | 'VACACIONES' | 'ADELANTO' | 'PRESTAMO' | 'PAGO_VACACIONES' | 'CERTIFICADO_LABORAL';
 export type EstadoSolicitud = 'PENDIENTE' | 'APROBADA' | 'PAGADA' | 'RECHAZADA' | 'CANCELADA';
 
-export const TIPOS_SOLICITUD: readonly TipoSolicitud[] = ['PERMISO', 'VACACIONES', 'PAGO_VACACIONES', 'ADELANTO'];
+export const TIPOS_SOLICITUD: readonly TipoSolicitud[] = ['PERMISO', 'VACACIONES', 'ADELANTO', 'PRESTAMO', 'PAGO_VACACIONES', 'CERTIFICADO_LABORAL'];
 export const TIPOS_PERMISO = ['MEDICO', 'PERSONAL', 'CALAMIDAD', 'OTRO'] as const;
 export const TRATAMIENTOS_PERMISO = ['CON_CARGO_VACACIONES', 'RECUPERABLE', 'SIN_SUELDO'] as const;
 
 /** Las que terminan en un pago: aprobadas quedan «por pagar» hasta que se registra el comprobante. */
-export const TIPOS_CON_PAGO: readonly TipoSolicitud[] = ['PAGO_VACACIONES', 'ADELANTO'];
+export const TIPOS_CON_PAGO: readonly TipoSolicitud[] = ['ADELANTO', 'PRESTAMO', 'PAGO_VACACIONES'];
 export const conPago = (tipo: TipoSolicitud): boolean => TIPOS_CON_PAGO.includes(tipo);
+
+/** Las que piden un monto en dólares (quien aprueba puede fijar otro). */
+export const TIPOS_CON_MONTO: readonly TipoSolicitud[] = ['ADELANTO', 'PRESTAMO'];
+export const conMonto = (tipo: TipoSolicitud): boolean => TIPOS_CON_MONTO.includes(tipo);
 
 /** Estados en los que la solicitud sigue abierta (de ahí no se pide otra igual de dinero). */
 export const ESTADOS_ABIERTOS: readonly EstadoSolicitud[] = ['PENDIENTE', 'APROBADA'];

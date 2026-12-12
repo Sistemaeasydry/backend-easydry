@@ -18,7 +18,7 @@ export class SolicitudesController {
   @SoloAutenticado()
   @Post('crear')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Pedir un permiso, vacaciones, pago de vacaciones o adelanto' })
+  @ApiOperation({ summary: 'Pedir un permiso, vacaciones, anticipo de sueldo, préstamo, pago de vacaciones o certificado laboral' })
   crear(@Body() dto: CrearSolicitudDto, @CurrentUser() user: any) {
     return this.solicitudes.crear(dto, user);
   }

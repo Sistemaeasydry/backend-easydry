@@ -49,6 +49,24 @@ describe('Solicitudes · crear', () => {
     expect(prisma.solicitudRrhh.create).not.toHaveBeenCalled();
   });
 
+  it('un préstamo exige monto y motivo, como el anticipo', async () => {
+    const { servicio, prisma } = montar();
+    const u = usuario('lav', 'LAVADOR');
+    await expect(servicio.crear({ tipo: 'PRESTAMO', motivo: 'arreglo' } as never, u)).rejects.toThrow(/monto del préstamo/);
+    await expect(servicio.crear({ tipo: 'PRESTAMO', monto: 300 } as never, u)).rejects.toThrow(/motivo del préstamo/);
+    await servicio.crear({ tipo: 'PRESTAMO', monto: 300, motivo: 'arreglo' } as never, u);
+    expect(prisma.solicitudRrhh.create.mock.calls[0][0].data).toMatchObject({ tipo: 'PRESTAMO', monto: 300 });
+  });
+
+  it('el certificado laboral no pide fechas, monto ni motivo', async () => {
+    const { servicio, prisma } = montar();
+    await servicio.crear({ tipo: 'CERTIFICADO_LABORAL' } as never, usuario('lav', 'LAVADOR'));
+    const data = prisma.solicitudRrhh.create.mock.calls[0][0].data;
+    expect(data.tipo).toBe('CERTIFICADO_LABORAL');
+    expect(data.monto).toBeUndefined();
+    expect(data.desde).toBeUndefined();
+  });
+
   it('las vacaciones cuentan sus días y avisan a quienes gestionan', async () => {
     const { servicio, prisma, notifications } = montar();
     prisma.user.findMany.mockResolvedValue([{ id: 'th', role: { namerol: 'TALENTO_HUMANO' } }, { id: 'ad', role: { namerol: 'ADMIN' } }]);

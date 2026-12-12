@@ -18,8 +18,10 @@ describe('Solicitudes · reglas', () => {
     expect(NUMERO_SOLICITUD(12345)).toBe('SOL-12345');
   });
 
-  it('solo adelantos y pago de vacaciones llevan pago', () => {
+  it('solo anticipos, préstamos y pago de vacaciones llevan pago', () => {
     expect(conPago('ADELANTO')).toBe(true);
+    expect(conPago('PRESTAMO')).toBe(true);
+    expect(conPago('CERTIFICADO_LABORAL')).toBe(false);
     expect(conPago('PAGO_VACACIONES')).toBe(true);
     expect(conPago('PERMISO')).toBe(false);
     expect(conPago('VACACIONES')).toBe(false);

@@ -20,7 +20,9 @@ import {
   MAX_ADJUNTOS_SOLICITUD,
   MAX_DIAS_VACACIONES,
   NUMERO_SOLICITUD,
+  TIPOS_CON_PAGO,
   aDinero,
+  conMonto,
   conPago,
   diasEntre,
   puedeResolver,
@@ -35,8 +37,10 @@ export const PERMISOS_GESTIONAR_SOLICITUDES = ['solicitudes.gestionar', 'rrhh-so
 const ETIQUETA_TIPO: Record<TipoSolicitud, string> = {
   PERMISO: 'permiso',
   VACACIONES: 'vacaciones',
+  ADELANTO: 'anticipo de sueldo',
+  PRESTAMO: 'préstamo',
   PAGO_VACACIONES: 'pago de vacaciones',
-  ADELANTO: 'adelanto',
+  CERTIFICADO_LABORAL: 'certificado laboral',
 };
 
 const FILAS_EXPORTACION = 5000;
@@ -53,8 +57,8 @@ const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 const diaDe = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
 
 /**
- * RRHH · Solicitudes. Cualquier persona pide permisos, vacaciones, pago de vacaciones y adelantos; Talento Humano, Admin y Super Admin
- * las gestionan. Cada cambio queda en el historial (que nunca se borra) y, en los pagos, con la foto del comprobante.
+ * RRHH · Solicitudes. Cualquier persona pide permisos, vacaciones, anticipos de sueldo, préstamos, pago de vacaciones y certificados
+ * laborales; Talento Humano, Admin y Super Admin las gestionan. Cada cambio queda en el historial (que nunca se borra) y, en los pagos, con la foto del comprobante.
  */
 @Injectable()
 export class SolicitudesService {
@@ -233,11 +237,12 @@ export class SolicitudesService {
     } else if (dto.tipo === 'PAGO_VACACIONES') {
       if (!dto.dias) throw new BadRequestException('Indica cuántos días de vacaciones quieres cobrar.');
       Object.assign(datos, { dias: dto.dias });
-    } else {
-      if (!dto.monto) throw new BadRequestException('Indica el monto del adelanto.');
-      if (motivo.length < 3) throw new BadRequestException('Escribe el motivo del adelanto.');
+    } else if (conMonto(dto.tipo)) {
+      if (!dto.monto) throw new BadRequestException(`Indica el monto del ${ETIQUETA_TIPO[dto.tipo]}.`);
+      if (motivo.length < 3) throw new BadRequestException(`Escribe el motivo del ${ETIQUETA_TIPO[dto.tipo]}.`);
       Object.assign(datos, { monto: dto.monto });
     }
+    // Certificado laboral: no lleva fechas ni montos, solo la observación.
 
     // Una sola solicitud de dinero abierta de cada clase por persona: evita pedidos repetidos por error.
     if (conPago(dto.tipo)) {
@@ -269,7 +274,7 @@ export class SolicitudesService {
     const q = (dto.q ?? '').trim();
     return {
       ...(dto.tipo ? { tipo: dto.tipo } : {}),
-      ...(dto.bandeja === 'PENDIENTES' ? { estado: 'PENDIENTE' } : dto.bandeja === 'POR_PAGAR' ? { estado: 'APROBADA', tipo: { in: ['PAGO_VACACIONES', 'ADELANTO'] } } : dto.estado ? { estado: dto.estado } : {}),
+      ...(dto.bandeja === 'PENDIENTES' ? { estado: 'PENDIENTE' } : dto.bandeja === 'POR_PAGAR' ? { estado: 'APROBADA', tipo: { in: [...TIPOS_CON_PAGO] } } : dto.estado ? { estado: dto.estado } : {}),
       ...(dto.userId ? { solicitanteId: dto.userId } : {}),
       ...(q ? { solicitante: { OR: [{ name: { contains: q, mode: 'insensitive' } }, { lastname: { contains: q, mode: 'insensitive' } }] } } : {}),
       ...(dto.desde || dto.hasta ? { createdAt: { ...(dto.desde ? { gte: new Date(`${dto.desde}T00:00:00-05:00`) } : {}), ...(dto.hasta ? { lte: new Date(`${dto.hasta}T23:59:59.999-05:00`) } : {}) } } : {}),
@@ -307,7 +312,7 @@ export class SolicitudesService {
       items: resultado.items.map((i) => ({ ...i, esMia: i.solicitante.id === yo.id, puedeResolver: puedeResolver(yo, { id: i.solicitante.id, rol: i.solicitante.rol }) })),
       resumen: {
         pendientes: await this.prisma.solicitudRrhh.count({ where: { estado: 'PENDIENTE' } }),
-        porPagar: await this.prisma.solicitudRrhh.count({ where: { estado: 'APROBADA', tipo: { in: ['PAGO_VACACIONES', 'ADELANTO'] } } }),
+        porPagar: await this.prisma.solicitudRrhh.count({ where: { estado: 'APROBADA', tipo: { in: [...TIPOS_CON_PAGO] } } }),
       },
     };
   }
@@ -383,7 +388,7 @@ export class SolicitudesService {
       if (!dto.tratamiento) throw new BadRequestException('Indica cómo se trata el permiso: con cargo a vacaciones, recuperable o sin sueldo.');
       campos.tratamiento = dto.tratamiento;
       detalle = [`Tratamiento: ${dto.tratamiento}`, comentario].filter(Boolean).join('. ');
-    } else if (s.tipo === 'ADELANTO') {
+    } else if (conMonto(s.tipo)) {
       const monto = dto.montoAprobado ?? Number(s.monto);
       campos.montoAprobado = monto;
       detalle = [`Monto aprobado: $${monto.toFixed(2)}${monto !== Number(s.monto) ? ` (pidió $${Number(s.monto).toFixed(2)})` : ''}`, comentario].filter(Boolean).join('. ');

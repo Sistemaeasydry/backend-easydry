@@ -2716,7 +2716,7 @@ model ComunicadoLectura {
 
 
 // =========================================================================
-// RRHH: SOLICITUDES (permisos, vacaciones, pago de vacaciones y adelantos)
+// RRHH: SOLICITUDES (permisos, vacaciones, anticipos, préstamos, pago de vacaciones y certificados laborales)
 // Las pide cualquier persona; las gestionan Talento Humano, Admin y Super Admin. Cada cambio queda en el historial, que nunca se borra.
 // =========================================================================
 enum TipoSolicitud {
@@ -2724,9 +2724,11 @@ enum TipoSolicitud {
   VACACIONES
   PAGO_VACACIONES
   ADELANTO
+  PRESTAMO
+  CERTIFICADO_LABORAL
 }
 
-/// PENDIENTE → APROBADA | RECHAZADA | CANCELADA. En adelantos y pago de vacaciones, APROBADA significa «por pagar» y luego PAGADA.
+/// PENDIENTE → APROBADA | RECHAZADA | CANCELADA. En anticipos, préstamos y pago de vacaciones, APROBADA significa «por pagar» y luego PAGADA.
 enum EstadoSolicitud {
   PENDIENTE
   APROBADA
@@ -2742,7 +2744,7 @@ model SolicitudRrhh {
   estado        EstadoSolicitud @default(PENDIENTE)
   solicitanteId String
   solicitante   User            @relation("SolicitudSolicitante", fields: [solicitanteId], references: [id])
-  /// Motivo (permiso y adelanto) u observación (vacaciones y pago de vacaciones).
+  /// Motivo (permiso, anticipo y préstamo) u observación (vacaciones, pago de vacaciones y certificado).
   motivo        String          @default("")
   /// Permiso: MEDICO | PERSONAL | CALAMIDAD | OTRO.
   permisoTipo   String?
@@ -2751,9 +2753,9 @@ model SolicitudRrhh {
   hasta         DateTime?
   /// Vacaciones: días del pedido. Pago de vacaciones: días que quiere cobrar.
   dias          Int?
-  /// Adelanto: monto pedido, en dólares.
+  /// Anticipo y préstamo: monto pedido, en dólares.
   monto         Decimal?        @db.Decimal(10, 2)
-  /// Adelanto y pago de vacaciones: lo que se aprobó pagar.
+  /// Anticipo, préstamo y pago de vacaciones: lo que se aprobó pagar.
   montoAprobado Decimal?        @db.Decimal(10, 2)
   /// Permiso, al aprobar: CON_CARGO_VACACIONES | RECUPERABLE | SIN_SUELDO.
   tratamiento   String?

@@ -20,6 +20,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { MAX_ADJUNTOS } from '../rrhh.reglas.js';
+import { TIPOS_SOLICITUD, type TipoSolicitud } from '../solicitudes.reglas.js';
 
 const DIA = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -394,8 +395,8 @@ export class ComunicadoIdDto {
 // ───────────────────────── Solicitudes ─────────────────────────
 
 export class CrearSolicitudDto {
-  @IsIn(['PERMISO', 'VACACIONES', 'PAGO_VACACIONES', 'ADELANTO'])
-  tipo!: 'PERMISO' | 'VACACIONES' | 'PAGO_VACACIONES' | 'ADELANTO';
+  @IsIn(TIPOS_SOLICITUD)
+  tipo!: TipoSolicitud;
 
   /** Permiso: MEDICO | PERSONAL | CALAMIDAD | OTRO. */
   @IsOptional()
@@ -421,7 +422,7 @@ export class CrearSolicitudDto {
   @Max(60)
   dias?: number;
 
-  /** Adelanto: monto en dólares. */
+  /** Anticipo de sueldo y préstamo: monto en dólares. */
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
@@ -429,7 +430,7 @@ export class CrearSolicitudDto {
   @Max(50000)
   monto?: number;
 
-  /** Motivo (permiso y adelanto) u observación (vacaciones y pago de vacaciones). */
+  /** Motivo (permiso, anticipo y préstamo) u observación (vacaciones, pago de vacaciones y certificado). */
   @IsOptional()
   @IsString()
   @MaxLength(2000)
@@ -458,8 +459,8 @@ export class ListarSolicitudesDto {
   pageSize?: number;
 
   @IsOptional()
-  @IsIn(['PERMISO', 'VACACIONES', 'PAGO_VACACIONES', 'ADELANTO'])
-  tipo?: 'PERMISO' | 'VACACIONES' | 'PAGO_VACACIONES' | 'ADELANTO';
+  @IsIn(TIPOS_SOLICITUD)
+  tipo?: TipoSolicitud;
 
   @IsOptional()
   @IsIn(['PENDIENTE', 'APROBADA', 'PAGADA', 'RECHAZADA', 'CANCELADA'])
@@ -501,7 +502,7 @@ export class AprobarSolicitudDto extends SolicitudIdDto {
   @MaxLength(1000)
   comentario?: string;
 
-  /** Adelanto (por defecto, lo pedido) y pago de vacaciones (obligatorio): lo que se aprueba pagar. */
+  /** Anticipo y préstamo (por defecto, lo pedido) y pago de vacaciones (obligatorio): lo que se aprueba pagar. */
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
