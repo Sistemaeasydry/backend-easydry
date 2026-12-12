@@ -72,6 +72,9 @@ function build(prismaOver: Record<string, unknown> = {}) {
   };
   const storage = {
     maquinariaPrefix: (c: string) => `maquinaria/${c.toLowerCase()}/`,
+    maquinariaPrefixes: (m: { id: string; codigo: string }) => [`maquinaria/${m.id}/`, `maquinaria/${m.codigo.toLowerCase()}/`],
+    keyFromUrl: (u: string) => u.replace(/^https?:\/\/[^/]+\//, ''),
+    moverArchivo: vi.fn(async (_u: string, k: string) => `https://cdn/${k}`),
     maquinariaTieneArchivos: vi.fn().mockResolvedValue(true),
     generarVariantes: vi.fn().mockResolvedValue(undefined),
     inspectEvidence: vi.fn(async (url: string) =>
@@ -381,13 +384,31 @@ describe('MaquinariaService — reglas de trazabilidad', () => {
   });
 
   describe('ficha técnica y foto (imágenes en S3)', () => {
+    it('al crear pasa la foto y la ficha subidas con el código a la carpeta del id de la máquina', async () => {
+      const { service, prisma, tx, storage } = build({
+        agencia: { findUnique: vi.fn().mockResolvedValue({ id: 'ag-1', nombre: 'Quito', regionId: 'r1' }) },
+      });
+      prisma.maquinaria.findUnique.mockResolvedValue(null);
+      (tx.maquinaria as any).create = vi.fn().mockImplementation(async ({ data }: any) => ({ ...maquina(), ...data, agencia: null, bahia: null }));
+      await service.create({
+        codigo: 'PRUEBA', nombre: 'n', tipo: 'ROTORBITAL', agenciaId: 'ag-1',
+        fotoUrl: 'https://cdn/maquinaria/prueba/perfil/foto/a.jpg',
+        fichaTecnicaUrl: 'https://cdn/maquinaria/prueba/perfil/ficha-tecnica/b.jpg',
+      } as never, admin);
+      const data = (tx.maquinaria as any).create.mock.calls[0][0].data;
+      expect(data.id).toMatch(/^[0-9a-f-]{36}$/);
+      expect(storage.moverArchivo).toHaveBeenCalledWith('https://cdn/maquinaria/prueba/perfil/foto/a.jpg', `maquinaria/${data.id}/perfil/foto/a.jpg`);
+      expect(data.fotoUrl).toBe(`https://cdn/maquinaria/${data.id}/perfil/foto/a.jpg`);
+      expect(data.fichaTecnicaUrl).toBe(`https://cdn/maquinaria/${data.id}/perfil/ficha-tecnica/b.jpg`);
+    });
+
     it('al editar verifica que la ficha sea una imagen dentro de la carpeta de la máquina', async () => {
       const { service, prisma, storage } = build();
       prisma.maquinaria.findUniqueOrThrow.mockResolvedValue({ ...maquina(), fichaTecnicaUrl: null, fotoUrl: null });
       await service.update({ id: 'm1', fichaTecnicaUrl: 'maquinaria/mq-01/perfil/ficha-tecnica/a.jpg' } as never, admin);
       expect(storage.inspectEvidence).toHaveBeenCalledWith(
         'maquinaria/mq-01/perfil/ficha-tecnica/a.jpg',
-        { prefix: 'maquinaria/mq-01/perfil/ficha-tecnica/' },
+        { prefix: ['maquinaria/m1/perfil/ficha-tecnica/', 'maquinaria/mq-01/perfil/ficha-tecnica/'] },
       );
     });
 
@@ -455,6 +476,15 @@ describe('MaquinariaService — reglas de trazabilidad', () => {
       storage.maquinariaTieneArchivos.mockResolvedValue(false);
       await service.update({ id: 'm1', codigo: 'A060' } as never, admin);
       expect(prisma.maquinaria.update).toHaveBeenCalledWith({ where: { id: 'otra' }, data: { codigosAnteriores: [] } });
+    });
+
+    it('al cambiar el código no conserva el anterior si su carpeta no tiene archivos (los nuevos van por id)', async () => {
+      const { service, prisma, tx, storage } = build();
+      prisma.maquinaria.findUniqueOrThrow.mockResolvedValue({ ...maquina(), codigo: 'SIN-COD-001', codigosAnteriores: [], fotoUrl: null, fichaTecnicaUrl: null });
+      prisma.maquinaria.findUnique.mockImplementation(async ({ where }: any) => (where.codigo === 'A070' ? null : maquina()));
+      storage.maquinariaTieneArchivos.mockResolvedValue(false);
+      await service.update({ id: 'm1', codigo: 'A070' } as never, admin);
+      expect(tx.maquinaria.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ codigo: 'A070', codigosAnteriores: [] }) }));
     });
 
     it('no deja usar un código que tuvo antes otro equipo', async () => {

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -356,7 +357,7 @@ export class MaquinariaService {
   }
 
   private async verificarEvidencias(
-    maquina: Pick<MaquinaCtx, 'codigo'>,
+    maquina: Pick<MaquinaCtx, 'id' | 'codigo'>,
     inputs: EvidenciaInputDto[] | undefined,
     /**
      * `requiereMultimedia`: exige al menos 1 foto o video. `requiereDocumento`: exige exactamente 1
@@ -373,7 +374,7 @@ export class MaquinariaService {
       return true;
     });
 
-    const prefix = this.storage.maquinariaPrefix(maquina.codigo);
+    const prefix = this.storage.maquinariaPrefixes(maquina);
     const verificadas: EvidenciaVerificada[] = [];
     for (const e of unicos) {
       const info = await this.storage.inspectEvidence(e.url, { prefix });
@@ -440,17 +441,18 @@ export class MaquinariaService {
 
   /**
    * La foto y la ficha técnica son imágenes que ya deben estar en S3, dentro de la carpeta de la máquina
-   * (maquinaria/{codigo}/perfil/foto|ficha-tecnica/). No se guarda ninguna URL que no se haya verificado.
+   * (maquinaria/{id}/perfil/foto|ficha-tecnica/; también vale la carpeta de su código: archivos anteriores y de paso al crearla).
+   * No se guarda ninguna URL que no se haya verificado.
    */
   private async verificarImagenPerfil(
-    codigo: string,
+    maquina: { id: string; codigo: string },
     url: string | null | undefined,
     carpeta: 'foto' | 'ficha-tecnica',
   ): Promise<void> {
     if (!url) return;
     const nombre = carpeta === 'foto' ? 'La foto de la máquina' : 'La ficha técnica';
     const info = await this.storage.inspectEvidence(url, {
-      prefix: `${this.storage.maquinariaPrefix(codigo)}perfil/${carpeta}/`,
+      prefix: this.storage.maquinariaPrefixes(maquina).map((p) => `${p}perfil/${carpeta}/`),
     });
     if (info.kind !== 'IMAGEN') {
       throw new BadRequestException(`${nombre} debe ser una imagen (JPG, PNG o WEBP).`);
@@ -657,8 +659,12 @@ export class MaquinariaService {
       throw new BadRequestException('Una máquina nueva no puede crearse dada de baja.');
     }
 
-    await this.verificarImagenPerfil(dto.codigo, dto.fotoUrl, 'foto');
-    await this.verificarImagenPerfil(dto.codigo, dto.fichaTecnicaUrl, 'ficha-tecnica');
+    // El id se define ya para que los archivos queden en su carpeta y no en la del código (que se puede corregir).
+    const nuevoId = randomUUID();
+    await this.verificarImagenPerfil({ id: nuevoId, codigo: dto.codigo }, dto.fotoUrl, 'foto');
+    await this.verificarImagenPerfil({ id: nuevoId, codigo: dto.codigo }, dto.fichaTecnicaUrl, 'ficha-tecnica');
+    const fotoUrl = await this.moverPerfilAlId(nuevoId, dto.fotoUrl, 'foto');
+    const fichaTecnicaUrl = await this.moverPerfilAlId(nuevoId, dto.fichaTecnicaUrl, 'ficha-tecnica');
 
     // Toda máquina pertenece a una agencia: no se crea suelta ni en un lugar distinto.
     if (!dto.agenciaId) {
@@ -682,6 +688,7 @@ export class MaquinariaService {
     const item = await this.prisma.$transaction(async (tx) => {
       const created = await tx.maquinaria.create({
         data: {
+          id: nuevoId,
           codigo: dto.codigo,
           nombre: dto.nombre,
           tipo: dto.tipo,
@@ -689,8 +696,8 @@ export class MaquinariaService {
           modelo: dto.modelo,
           serie: dto.serie,
           estadoOperativo: dto.estadoOperativo || 'OPERATIVA',
-          fotoUrl: dto.fotoUrl,
-          fichaTecnicaUrl: dto.fichaTecnicaUrl,
+          fotoUrl,
+          fichaTecnicaUrl,
           horasUso: dto.horasUso ?? 0,
           agenciaId: dto.agenciaId || undefined,
           bahiaId: dto.bahiaId || undefined,
@@ -712,6 +719,15 @@ export class MaquinariaService {
     });
 
     return { success: true, data: item };
+  }
+
+  /** La foto o ficha subida antes de crear la máquina está en la carpeta de su código: pasa a la carpeta de su id. */
+  private async moverPerfilAlId(id: string, url: string | null | undefined, carpeta: 'foto' | 'ficha-tecnica'): Promise<string | undefined> {
+    if (!url) return undefined;
+    const key = this.storage.keyFromUrl(url);
+    if (!key || key.startsWith(`maquinaria/${id}/`)) return url;
+    const archivo = key.split('/').pop()!;
+    return this.storage.moverArchivo(url, `maquinaria/${id}/perfil/${carpeta}/${archivo}`);
   }
 
   private static readonly CAMPOS_EDITABLES = [
@@ -737,10 +753,10 @@ export class MaquinariaService {
 
     // Solo se verifica lo que cambia: las imágenes que ya estaban guardadas no se vuelven a exigir.
     if (dto.fotoUrl && dto.fotoUrl !== actual.fotoUrl) {
-      await this.verificarImagenPerfil(existing.codigo, dto.fotoUrl, 'foto');
+      await this.verificarImagenPerfil(actual, dto.fotoUrl, 'foto');
     }
     if (dto.fichaTecnicaUrl && dto.fichaTecnicaUrl !== actual.fichaTecnicaUrl) {
-      await this.verificarImagenPerfil(existing.codigo, dto.fichaTecnicaUrl, 'ficha-tecnica');
+      await this.verificarImagenPerfil(actual, dto.fichaTecnicaUrl, 'ficha-tecnica');
     }
 
     const { id, agenciaId: _a, bahiaId: _b, codigo: codigoPedido, ...cambiosDto } = dto;
@@ -780,8 +796,11 @@ export class MaquinariaService {
     }
     if (codigoNuevo) {
       data.codigo = codigoNuevo;
-      // El código nuevo deja de ser «anterior» si la máquina vuelve a él; el que tenía hasta ahora se conserva.
-      data.codigosAnteriores = [...new Set([...(actual.codigosAnteriores ?? []).filter((c) => c !== codigoNuevo), actual.codigo])];
+      // El código nuevo deja de ser «anterior» si la máquina vuelve a él. El que tenía hasta ahora solo se conserva si dejó
+      // archivos en su carpeta (los de antes de guardar por id): los nuevos están en la carpeta del id y no dependen del código.
+      const previos = (actual.codigosAnteriores ?? []).filter((c) => c !== codigoNuevo);
+      const conservar = await this.storage.maquinariaTieneArchivos(actual.codigo);
+      data.codigosAnteriores = [...new Set(conservar ? [...previos, actual.codigo] : previos)];
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {

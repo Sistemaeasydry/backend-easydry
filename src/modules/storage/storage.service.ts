@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  CopyObjectCommand,
   DeleteObjectsCommand,
   GetBucketLocationCommand,
   GetObjectCommand,
@@ -605,32 +606,32 @@ export class StorageService implements OnModuleInit {
   }
 
   /**
-   * Carpeta estable del equipo, independiente de la agencia.
-   * Prioridad: código → BD (si llega UUID) → nombre → id.
+   * Carpeta estable del equipo, independiente de la agencia y del código: si la máquina ya existe es su `id`
+   * (el código se puede corregir sin tocar sus archivos). Si todavía no existe (la foto y la ficha se suben antes de
+   * crearla) se usa el código como carpeta de paso, y al crear la máquina los archivos pasan a la carpeta de su id.
    */
   private async resolveMaquinariaSlug(
     dto: GenerateUploadTicketDto,
   ): Promise<string> {
     const codigo = String(dto.maquinariaCodigo || '').trim();
-    if (codigo) return this.safeSegment(codigo, 'equipo');
-
     const candidateId = String(dto.maquinariaId || '').trim();
     const isUuid =
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
         candidateId,
       );
-    if (isUuid && this.prisma) {
+    if (this.prisma) {
       try {
-        const maquina = await this.prisma.maquinaria.findUnique({
-          where: { id: candidateId },
-          select: { codigo: true, nombre: true },
-        });
-        if (maquina?.codigo) return this.safeSegment(maquina.codigo, 'equipo');
-        if (maquina?.nombre) return this.safeSegment(maquina.nombre, 'equipo');
+        const maquina = isUuid
+          ? await this.prisma.maquinaria.findUnique({ where: { id: candidateId }, select: { id: true } })
+          : codigo
+            ? await this.prisma.maquinaria.findFirst({ where: { codigo: { equals: codigo, mode: 'insensitive' } }, select: { id: true } })
+            : null;
+        if (maquina?.id) return this.safeSegment(maquina.id, 'equipo');
       } catch {
         // fallback
       }
     }
+    if (codigo) return this.safeSegment(codigo, 'equipo');
 
     const nombre = String(
       dto.maquinariaNombre || dto.insumoNombre || '',
@@ -710,6 +711,40 @@ export class StorageService implements OnModuleInit {
   /** Carpeta raíz de una máquina en S3 (por código, independiente de la agencia). */
   public maquinariaPrefix(codigo: string): string {
     return `maquinaria/${this.safeSegment(codigo, 'equipo')}/`;
+  }
+
+  /** Carpetas válidas de una máquina: la de su id (archivos nuevos) y la de su código (archivos anteriores y de paso). */
+  public maquinariaPrefixes(m: { id: string; codigo: string }): string[] {
+    return [`maquinaria/${this.safeSegment(m.id, 'equipo')}/`, this.maquinariaPrefix(m.codigo)];
+  }
+
+  /**
+   * Pasa un archivo a otra clave: copia el original, regenera sus miniaturas y borra el original y sus copias viejas.
+   * Devuelve la URL nueva. Si algo falla antes de borrar, el archivo viejo queda intacto y se lanza el error.
+   */
+  public async moverArchivo(rawUrl: string, nuevaClave: string): Promise<string> {
+    const key = this.keyFromUrl(rawUrl);
+    if (!key) throw new BadRequestException('La URL no pertenece al almacenamiento de EasyDry.');
+    if (key === nuevaClave) return rawUrl;
+    await this.ensureBucketRegion();
+    await this.s3Client.send(
+      new CopyObjectCommand({
+        Bucket: this.bucketName,
+        Key: nuevaClave,
+        CopySource: `${this.bucketName}/${key.split('/').map(encodeURIComponent).join('/')}`,
+      }),
+    );
+    const nuevaUrl = `${this.publicUrlPrefix.replace(/\/$/, '')}/${nuevaClave}`;
+    await this.generarVariantes(nuevaUrl);
+    const viejas = [key, this.thumbnailKeyFor(key), this.viewKeyFor(key)];
+    try {
+      await this.s3Client.send(
+        new DeleteObjectsCommand({ Bucket: this.bucketName, Delete: { Objects: viejas.map((Key) => ({ Key })), Quiet: true } }),
+      );
+    } catch (error) {
+      this.logger.warn(`No se pudo borrar el archivo anterior ${key}`, error as Error);
+    }
+    return nuevaUrl;
   }
 
   /** ¿Hay al menos un archivo en la carpeta de este código de máquina? Si no se puede comprobar, se asume que sí (lo seguro). */
@@ -794,7 +829,7 @@ export class StorageService implements OnModuleInit {
    */
   public async inspectEvidence(
     rawUrl: string,
-    expected?: { prefix: string; /** Los adjuntos de RRHH no tienen el límite de duración de las evidencias de maquinaria. */ sinLimiteDuracion?: boolean },
+    expected?: { prefix: string | string[]; /** Los adjuntos de RRHH no tienen el límite de duración de las evidencias de maquinaria. */ sinLimiteDuracion?: boolean },
   ): Promise<InspectedEvidence> {
     await this.ensureBucketRegion();
     const key = this.keyFromUrl(rawUrl);
@@ -802,7 +837,7 @@ export class StorageService implements OnModuleInit {
       throw new BadRequestException(
         'La URL de la evidencia no pertenece al almacenamiento de EasyDry.',
       );
-    if (expected && !key.startsWith(expected.prefix)) {
+    if (expected && ![expected.prefix].flat().some((p) => key.startsWith(p))) {
       throw new BadRequestException(
         'La evidencia no pertenece a la carpeta de esta máquina.',
       );
@@ -1174,7 +1209,7 @@ export class StorageService implements OnModuleInit {
     if (!this.prisma) return false;
     const maquina = await this.prisma.maquinaria.findFirst({
       // También por los códigos que tuvo: sus archivos siguen en la carpeta del código anterior.
-      where: { OR: [{ codigo: { equals: String(segmento || ''), mode: 'insensitive' } }, { codigosAnteriores: { has: String(segmento || '').toUpperCase() } }] },
+      where: { OR: [{ id: /^[0-9a-f-]{36}$/i.test(String(segmento || '')) ? String(segmento) : '-' }, { codigo: { equals: String(segmento || ''), mode: 'insensitive' } }, { codigosAnteriores: { has: String(segmento || '').toUpperCase() } }] },
       select: { agenciaId: true, operadorAsignadoId: true, agencia: { select: { regionId: true } } },
     });
     if (!maquina) return true;
