@@ -26,6 +26,7 @@ import {
   ReanudarServicioEspecialDto,
   ReasignarServicioEspecialDto,
   EditarServicioEspecialDto,
+  RelevoServicioEspecialDto,
 } from './dto/servicios-especiales.dto.js';
 import { buildDataGridResponse } from '../../common/dto/data-grid.dto.js';
 import {
@@ -40,6 +41,15 @@ import { HistoricoService } from '../archivado/historico.service.js';
 import { ServiciosEspecialesArchivo } from './servicios-especiales-archivo.js';
 import { aUnidadDelInsumo, valorarConsumo } from '../../common/utils/costo-insumo.js';
 import { apellidosNombres } from '../../common/utils/nombre-persona.js';
+import {
+  fueRelevado,
+  relevoPendiente,
+  relevosDe,
+  repartirReceta,
+  segundosTrabajados,
+  whereAsignadoOPrevio,
+  type Relevo,
+} from './relevo-especial.js';
 
 /** Columnas por las que se puede ordenar la lista de servicios especiales (nombre público → campo de la base). */
 const ORDEN_ESPECIALES = columnasSimples({
@@ -82,6 +92,7 @@ export class ServiciosEspecialesService {
       operadorId?: string | null;
       operadoresAsignados?: Array<{ operadorId: string }> | null;
       agencia?: { regionId?: string | null } | null;
+      historialPausas?: unknown;
     },
   ): boolean {
     const alcance: Alcance = resolverAlcance(actor);
@@ -92,7 +103,8 @@ export class ServiciosEspecialesService {
           item.operadoresAsignados?.some(
             (asignacion) => asignacion.operadorId === actor.id,
           ),
-        )
+        ) ||
+        fueRelevado(item, actor.id)
       );
     }
     switch (alcance.tipo) {
@@ -203,6 +215,11 @@ export class ServiciosEspecialesService {
       historialPausas: Array.isArray(item.historialPausas)
         ? item.historialPausas
         : [],
+      relevos: relevosDe(item),
+      // Quién lo empezó: solo cambia si hubo un relevo. Quien lo termina es el pulidor responsable (`operadorNombre`).
+      iniciadoPorNombre: relevosDe(item)[0]?.anteriorNombre ?? null,
+      porcentajeAvance: relevosDe(item).at(-1)?.porcentaje ?? null,
+      relevoPendiente: relevoPendiente(item),
       operadoresIds: Array.isArray(item.operadoresAsignados)
         ? item.operadoresAsignados.map(
             (asignacion: any) => asignacion.operadorId,
@@ -254,10 +271,8 @@ export class ServiciosEspecialesService {
     const pideRegion = neutro(query.regionId);
     const pideAgencia = neutro(query.agenciaId) || neutro(query.sucursalId);
     if (tieneFuncion(currentUser, FUNCION.PULIDOR)) {
-      where.OR = [
-        { operadorId: currentUser.id },
-        { operadoresAsignados: { some: { operadorId: currentUser.id } } },
-      ];
+      // Lo asignado y lo que empezó y le relevaron (solo lectura: ya no es el responsable).
+      where.OR = whereAsignadoOPrevio(currentUser.id);
     } else
       switch (alcance.tipo) {
         case 'GLOBAL':
@@ -985,6 +1000,9 @@ export class ServiciosEspecialesService {
     // Cambiar el servicio: como en las OT generales, se recalcula el precio y la receta. Los insumos de una OT especial se descuentan
     // del kit del pulidor responsable al finalizarla, así que aquí solo se comprueba que su kit alcance para el nuevo servicio.
     if (dto.servicioCatalogoId != null && Number(dto.servicioCatalogoId) !== Number(item.servicioCatalogoId)) {
+      if (relevosDe(item).length) {
+        throw new BadRequestException('Este servicio tuvo un relevo de pulidor (ya se descontaron insumos): no se puede cambiar el tipo de servicio.');
+      }
       const catalogo = await this.prisma.catalogoServicio.findUnique({
         where: { id: Number(dto.servicioCatalogoId) },
         select: { id: true, nombre: true, categoria: true, estado: true, precio: true },
@@ -1042,6 +1060,11 @@ export class ServiciosEspecialesService {
     ) {
       throw new BadRequestException(
         'No se puede reasignar un servicio finalizado o cancelado.',
+      );
+    }
+    if (estado === 'PAUSADO') {
+      throw new BadRequestException(
+        'El servicio está en pausa: para cambiar de pulidor usa «Relevar pulidor» (registra el avance y los insumos de cada uno).',
       );
     }
 
@@ -1198,6 +1221,147 @@ export class ServiciosEspecialesService {
     }
 
     return this._formatItem(updated);
+  }
+
+  /**
+   * Relevo de un servicio EN PAUSA cuando quien lo empezó no puede continuarlo. Solo el coordinador de servicios especiales.
+   * Descuenta ya del kit del pulidor anterior lo que usó, deja en la receta solo lo que falta (se descontará al nuevo al finalizar) y
+   * anota el relevo dentro del ciclo de pausa vigente, sin tocar las evidencias de inicio ni de pausa. El servicio sigue en pausa:
+   * el nuevo pulidor quita la pausa con su propia evidencia.
+   */
+  async relevar(dto: RelevoServicioEspecialDto, currentUser?: any) {
+    if (!tieneFuncion(currentUser, FUNCION.COORD_ESPECIALES)) {
+      throw new ForbiddenException('Solo el coordinador de servicios especiales puede relevar al pulidor de un servicio en pausa.');
+    }
+    const item = await this.findOneRaw(dto.id);
+    this.asegurarPuedeVer(currentUser, item);
+    if (item.deletedAt || String(item.estado || '').toLowerCase() !== 'pausado') {
+      throw new BadRequestException('Solo se puede relevar al pulidor de un servicio que está en pausa.');
+    }
+    const anteriorId = item.operadorId;
+    if (!anteriorId) throw new BadRequestException('El servicio no tiene un pulidor responsable a quien relevar.');
+    if (dto.nuevoOperadorId === anteriorId) {
+      throw new BadRequestException('Elige un pulidor distinto del que tiene el servicio.');
+    }
+    const porcentajeAnterior = relevosDe(item).at(-1)?.porcentaje ?? 0;
+    if (dto.porcentaje < porcentajeAnterior) {
+      throw new BadRequestException(`El avance no puede ser menor que el ya registrado (${porcentajeAnterior}%).`);
+    }
+
+    const personas = await this.prisma.user.findMany({
+      where: { id: { in: [anteriorId, dto.nuevoOperadorId] } },
+      select: {
+        id: true,
+        name: true,
+        lastname: true,
+        estado: true,
+        agenciaId: true,
+        regionId: true,
+        agencia: { select: { regionId: true } },
+      },
+    });
+    const anterior = personas.find((p) => p.id === anteriorId);
+    const nuevo = await this.prisma.user.findFirst({
+      where: { id: dto.nuevoOperadorId, estado: 1, role: rolConFuncion(FUNCION.PULIDOR) },
+      select: {
+        id: true,
+        name: true,
+        lastname: true,
+        agenciaId: true,
+        regionId: true,
+        agencia: { select: { regionId: true } },
+      },
+    });
+    if (!nuevo) throw new BadRequestException('El nuevo responsable debe ser un pulidor activo.');
+    this.asegurarSoloFijoDeLaAgenciaOMoviles([nuevo], item.agenciaId);
+    const regionServicio = item.regionId || item.agencia?.regionId || null;
+    if (regionServicio && (nuevo.regionId || nuevo.agencia?.regionId || null) !== regionServicio) {
+      throw new BadRequestException('El nuevo pulidor debe ser de la misma región del servicio.');
+    }
+
+    const reparto = repartirReceta(item.recetaInsumos, dto.porcentaje, porcentajeAnterior, dto.insumos);
+    const porUsar = reparto.recetaRestante.filter((i: any) => Number(i.cantidad) > 0);
+    if (porUsar.length) {
+      await this.assertPulidorTieneInsumosParaOT(
+        nuevo.id,
+        porUsar,
+        item.tipoServicio,
+        item.agenciaId || undefined,
+        currentUser.id,
+        'reasignar',
+      );
+    }
+
+    const historial: any[] = Array.isArray(item.historialPausas) ? [...(item.historialPausas as any[])] : [];
+    // Pausas antiguas sin ciclo en el historial: se crea uno para no perder el relevo.
+    if (!historial.length) {
+      historial.push({
+        id: randomUUID(),
+        fechaInicio: (item.fechaUltimaPausa ?? new Date()).toISOString(),
+        fechaFin: null,
+        duracionSegundos: 0,
+        motivo: item.motivoUltimaPausa,
+        videoPausaUrl: item.videoUltimaPausaUrl ?? null,
+        videoReanudacionUrl: null,
+      });
+    }
+    const ultimo = historial.length - 1;
+    const relevo: Relevo = {
+      id: randomUUID(),
+      fecha: new Date().toISOString(),
+      porcentaje: dto.porcentaje,
+      anteriorId,
+      anteriorNombre: anterior ? apellidosNombres(anterior) : '',
+      nuevoId: nuevo.id,
+      nuevoNombre: apellidosNombres(nuevo),
+      coordinadorId: currentUser.id,
+      coordinadorNombre: apellidosNombres(currentUser),
+      observacion: dto.observacion?.trim() || null,
+      tiempoTrabajadoSeg: segundosTrabajados(item, historial[ultimo]?.fechaInicio),
+      insumos: reparto.detalle,
+      kardexIds: [],
+    };
+
+    const alertas = await this.prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT 1 AS ok FROM pg_advisory_xact_lock(hashtext(${`SE_KIT_${item.id}`}))`;
+        const descuento = await this.descontarDelKit(tx, item, anteriorId, reparto.consumidoAnterior);
+        relevo.kardexIds = descuento.kardexIds;
+        historial[ultimo] = { ...historial[ultimo], relevos: [...(historial[ultimo].relevos ?? []), relevo] };
+
+        const apoyos = (item.operadoresAsignados ?? [])
+          .map((a: { operadorId: string }) => a.operadorId)
+          .filter((id: string) => id !== anteriorId && id !== nuevo.id);
+        // La versión y el estado impiden que dos relevos (o una reanudación a la vez) descuenten dos veces.
+        const cambiado = await tx.servicioEspecial.updateMany({
+          where: { id: item.id, version: item.version, estado: item.estado },
+          data: {
+            operadorId: nuevo.id,
+            recetaInsumos: reparto.recetaRestante as any,
+            historialPausas: historial as any,
+            version: item.version + 1,
+          },
+        });
+        if (cambiado.count !== 1) {
+          throw new BadRequestException('El servicio cambió mientras hacías el relevo. Actualiza la lista e inténtalo de nuevo.');
+        }
+        await tx.servicioEspecialOperador.deleteMany({ where: { servicioId: item.id } });
+        await tx.servicioEspecialOperador.createMany({
+          data: [nuevo.id, ...apoyos].map((operadorId, orden) => ({ servicioId: item.id, operadorId, orden })),
+        });
+        return descuento.alertas;
+      },
+      { timeout: 20000 },
+    );
+    await this.registrarAlertasKit(item, anteriorId, alertas);
+
+    const referencia = `${item.tipoServicio} · placa ${item.placa} (OT ${item.ordenTrabajoOT || item.id})`;
+    const datos = { type: 'SERVICIO_ESPECIAL_ASIGNADO', servicioEspecialId: item.id };
+    const extra = { tipo: 'SERVICIO_ESPECIAL_ASIGNADO' as const, entidadTipo: 'SERVICIO_ESPECIAL', entidadId: item.id };
+    void this.notifications?.notificarUsuarios([nuevo.id], `Relevo: continúa un servicio al ${dto.porcentaje}%`, referencia, datos, extra);
+    void this.notifications?.notificarUsuarios([anteriorId], `Otro pulidor continuará tu servicio`, referencia, datos, extra);
+
+    return this._formatItem(await this.findOneRaw(item.id));
   }
 
   /**
@@ -1408,6 +1572,16 @@ export class ServiciosEspecialesService {
     const videoInicialRemoto = this._esUrlRemota(dto.videoInicialUrl)
       ? dto.videoInicialUrl
       : undefined;
+
+    // El pulidor relevado puede tener su video de inicio aún subiendo: se adjunta sin cambiar nada más.
+    if (videoInicialRemoto && currentUser && item.operadorId !== currentUser.id && fueRelevado(item, currentUser.id)) {
+      if (item.videoInicialUrl) return this._formatItem(item);
+      await this.prisma.servicioEspecial.update({
+        where: { id: item.id },
+        data: { videoInicialUrl: videoInicialRemoto, version: item.version + 1 },
+      });
+      return this._formatItem({ ...item, videoInicialUrl: videoInicialRemoto });
+    }
 
     // El video de inicio se sube en segundo plano y su confirmación puede llegar cuando el servicio ya avanzó
     // (pausado o completado por la cola de sincronización). Entonces solo se adjunta el video: ni falla para
@@ -1729,6 +1903,8 @@ export class ServiciosEspecialesService {
         duracionSegundos: duracionPausaSeg,
         videoReanudacionUrl: videoReanudarUrl ?? null,
         observacionesReanudar: dto.observaciones || null,
+        reanudadoPorId: currentUser?.id || null,
+        reanudadoPorNombre: currentUser?.name ? apellidosNombres(currentUser) : null,
       };
     }
 
@@ -1779,6 +1955,20 @@ export class ServiciosEspecialesService {
   ) {
     const item = await this.findOneRaw(params.id);
     const estado = String(item.estado || '').toLowerCase();
+
+    // Video de la pausa de un pulidor ya relevado (subió tarde): va a su ciclo, sin pasar por `pausar` (ya no es el responsable).
+    if (tipo === 'PAUSA' && currentUser && item.operadorId !== currentUser.id && fueRelevado(item, currentUser.id)) {
+      const ciclos: any[] = Array.isArray(item.historialPausas) ? [...(item.historialPausas as any[])] : [];
+      const i = ciclos.findIndex((c) => c?.relevos?.some((r: Relevo) => r.anteriorId === currentUser.id));
+      if (i === -1 || this._esUrlRemota(ciclos[i].videoPausaUrl)) return this._formatItem(item);
+      ciclos[i] = { ...ciclos[i], videoPausaUrl: params.url };
+      const data = {
+        historialPausas: ciclos,
+        ...(i === ciclos.length - 1 ? { videoUltimaPausaUrl: params.url, videoPausaUrl: params.url } : {}),
+      };
+      await this.prisma.servicioEspecial.update({ where: { id: item.id }, data: { ...data, version: item.version + 1 } });
+      return this._formatItem({ ...item, ...data });
+    }
 
     // Pausa/reanudación aún no registrada en el servidor (se hizo sin conexión): flujo completo.
     if (tipo === 'PAUSA' && estado === 'pausado') {
@@ -1940,6 +2130,12 @@ export class ServiciosEspecialesService {
       return this._formatItem(already);
     }
 
+    if (currentUser && relevoPendiente(item)) {
+      throw new BadRequestException(
+        'El servicio tuvo un relevo: el nuevo pulidor debe quitar la pausa (con su evidencia) antes de finalizarlo.',
+      );
+    }
+
     const fechaFin = new Date();
     let tiempoPausaTotal = Number(item.tiempoPausaTotalSeg || 0);
     const historialActual: any[] = Array.isArray(item.historialPausas)
@@ -2074,16 +2270,11 @@ export class ServiciosEspecialesService {
     if (String(item.estado || '').toLowerCase() !== 'completado') return;
 
     const operadorId = item.operadorId;
-    const referencia = item.codigoSE || item.id;
     const referencias = [item.codigoSE, item.id].filter(Boolean) as string[];
-    const alertas: Array<{
-      insumoId: string;
-      nombre: string;
-      nuevaCant: number;
-      minimo: number;
-    }> = [];
+    // Lo que ya se descontó en los relevos no cuenta como «ya descontado»: falta la parte de quien termina.
+    const deRelevos = relevosDe(item).flatMap((r) => r.kardexIds ?? []);
 
-    await this.prisma.$transaction(
+    const alertas = await this.prisma.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT 1 AS ok FROM pg_advisory_xact_lock(hashtext(${`SE_KIT_${item.id}`}))`;
 
@@ -2091,106 +2282,133 @@ export class ServiciosEspecialesService {
           where: {
             tipoMovimiento: 'CONSUMO_SERVICIO_ESPECIAL',
             referenciaId: { in: referencias },
+            ...(deRelevos.length ? { id: { notIn: deRelevos } } : {}),
           },
           select: { id: true },
         });
-        if (yaDescontado) return;
+        if (yaDescontado) return [];
 
-        for (const ins of item.recetaInsumos as any[]) {
-          if (!ins) continue;
-          const cantidadDesc = Number(
-            ins.cantidad ?? ins.cantidadSugerida ?? 0,
-          );
-          if (!Number.isFinite(cantidadDesc) || cantidadDesc <= 0) continue;
-
-          // Resolución estricta por ID: la receta capturada al crear la OT siempre trae el
-          // insumoId real (viene del catálogo). Evitamos el fallback por SKU/nombre porque
-          // podía engancharse a un producto distinto si el SKU o el nombre se reutilizaban.
-          const insumoId = String(ins.insumoId || ins.productoId || '').trim();
-          if (!insumoId) {
-            throw new BadRequestException(
-              `No se pudo descontar el kit del pulidor: la línea de receta "${ins.insumoNombre || ins.productoNombre || ins.nombre || '(sin nombre)'}" no tiene un insumo identificado.`,
-            );
-          }
-
-          const insumoDb = await tx.insumo.findUnique({
-            where: { id: insumoId },
-            include: { unidadMedida: { select: { simbolo: true } } },
-          });
-          if (!insumoDb) {
-            throw new BadRequestException(
-              `No se pudo descontar el kit del pulidor: el insumo "${insumoId}" de la receta ya no existe.`,
-            );
-          }
-
-          const stockPulidor = await tx.stockUbicacion.findFirst({
-            where: { insumoId: insumoDb.id, pulidorId: operadorId },
-          });
-          if (!stockPulidor) continue;
-
-          const decremented = await tx.stockUbicacion.update({
-            where: { id: stockPulidor.id },
-            data: { cantidadActual: { decrement: cantidadDesc } },
-          });
-          const stockAnterior =
-            Number(decremented.cantidadActual) + cantidadDesc;
-          let nuevaCant = Number(decremented.cantidadActual);
-          if (nuevaCant < 0) {
-            await tx.stockUbicacion.update({
-              where: { id: stockPulidor.id },
-              data: { cantidadActual: 0 },
-            });
-            nuevaCant = 0;
-          }
-
-          const costoUnit = Number(insumoDb.costoUnitarioUSD || 0);
-          await tx.kardexMovimiento.create({
-            data: {
-              insumoId: insumoDb.id,
-              ubicacionId: `PULIDOR_${operadorId}`,
-              tipoMovimiento: 'CONSUMO_SERVICIO_ESPECIAL',
-              cantidad: -cantidadDesc,
-              stockAnterior,
-              stockPosterior: nuevaCant,
-              costoUnitario: costoUnit,
-              costoTotal: Number((costoUnit * cantidadDesc).toFixed(2)),
-              referenciaId: referencia,
-              usuarioId: operadorId,
-            },
-          });
-
-          // Snapshot congelado: sobrevive a que el producto cambie de nombre/SKU
-          // o a que la receta lo reemplace por otro más adelante.
-          await tx.consumoServicioEspecial.create({
-            data: {
-              servicioEspecialId: item.id,
-              insumoId: insumoDb.id,
-              cantidadUsada: cantidadDesc,
-              pulidorId: operadorId,
-              insumoNombre: insumoDb.nombre,
-              insumoSKU: insumoDb.codigoSKU,
-              unidadSimbolo:
-                insumoDb.unidadMedida?.simbolo ||
-                String(ins.unidadMedida || ''),
-              // Costo congelado: precio del envase ÷ contenido por la cantidad consumida, a los precios de este momento.
-              ...valorarConsumo(insumoDb, cantidadDesc),
-            },
-          });
-
-          const minimo = Number(insumoDb.stockMinimoAgencia ?? 1);
-          if (nuevaCant <= minimo) {
-            alertas.push({
-              insumoId: insumoDb.id,
-              nombre: insumoDb.nombre,
-              nuevaCant,
-              minimo,
-            });
-          }
-        }
+        return (await this.descontarDelKit(tx, item, operadorId, item.recetaInsumos as any[])).alertas;
       },
       { timeout: 20000 },
     );
 
+    await this.registrarAlertasKit(item, operadorId, alertas);
+  }
+
+  /** Descuenta del kit de un pulidor las líneas indicadas, con su kardex y su consumo congelado. Va dentro de la transacción del llamador. */
+  private async descontarDelKit(
+    tx: any,
+    item: { id: string; codigoSE: string | null },
+    operadorId: string,
+    lineas: any[],
+  ) {
+    const referencia = item.codigoSE || item.id;
+    const kardexIds: string[] = [];
+    const alertas: Array<{ insumoId: string; nombre: string; nuevaCant: number; minimo: number }> = [];
+
+    for (const ins of lineas) {
+      if (!ins) continue;
+      const cantidadDesc = Number(
+        ins.cantidad ?? ins.cantidadSugerida ?? 0,
+      );
+      if (!Number.isFinite(cantidadDesc) || cantidadDesc <= 0) continue;
+
+      // Resolución estricta por ID: la receta capturada al crear la OT siempre trae el
+      // insumoId real (viene del catálogo). Evitamos el fallback por SKU/nombre porque
+      // podía engancharse a un producto distinto si el SKU o el nombre se reutilizaban.
+      const insumoId = String(ins.insumoId || ins.productoId || '').trim();
+      if (!insumoId) {
+        throw new BadRequestException(
+          `No se pudo descontar el kit del pulidor: la línea de receta "${ins.insumoNombre || ins.productoNombre || ins.nombre || '(sin nombre)'}" no tiene un insumo identificado.`,
+        );
+      }
+
+      const insumoDb = await tx.insumo.findUnique({
+        where: { id: insumoId },
+        include: { unidadMedida: { select: { simbolo: true } } },
+      });
+      if (!insumoDb) {
+        throw new BadRequestException(
+          `No se pudo descontar el kit del pulidor: el insumo "${insumoId}" de la receta ya no existe.`,
+        );
+      }
+
+      const stockPulidor = await tx.stockUbicacion.findFirst({
+        where: { insumoId: insumoDb.id, pulidorId: operadorId },
+      });
+      if (!stockPulidor) continue;
+
+      const decremented = await tx.stockUbicacion.update({
+        where: { id: stockPulidor.id },
+        data: { cantidadActual: { decrement: cantidadDesc } },
+      });
+      const stockAnterior =
+        Number(decremented.cantidadActual) + cantidadDesc;
+      let nuevaCant = Number(decremented.cantidadActual);
+      if (nuevaCant < 0) {
+        await tx.stockUbicacion.update({
+          where: { id: stockPulidor.id },
+          data: { cantidadActual: 0 },
+        });
+        nuevaCant = 0;
+      }
+
+      const costoUnit = Number(insumoDb.costoUnitarioUSD || 0);
+      const movimiento = await tx.kardexMovimiento.create({
+        data: {
+          insumoId: insumoDb.id,
+          ubicacionId: `PULIDOR_${operadorId}`,
+          tipoMovimiento: 'CONSUMO_SERVICIO_ESPECIAL',
+          cantidad: -cantidadDesc,
+          stockAnterior,
+          stockPosterior: nuevaCant,
+          costoUnitario: costoUnit,
+          costoTotal: Number((costoUnit * cantidadDesc).toFixed(2)),
+          referenciaId: referencia,
+          usuarioId: operadorId,
+        },
+      });
+      if (movimiento?.id) kardexIds.push(movimiento.id);
+
+      // Snapshot congelado: sobrevive a que el producto cambie de nombre/SKU
+      // o a que la receta lo reemplace por otro más adelante.
+      await tx.consumoServicioEspecial.create({
+        data: {
+          servicioEspecialId: item.id,
+          insumoId: insumoDb.id,
+          cantidadUsada: cantidadDesc,
+          pulidorId: operadorId,
+          insumoNombre: insumoDb.nombre,
+          insumoSKU: insumoDb.codigoSKU,
+          unidadSimbolo:
+            insumoDb.unidadMedida?.simbolo ||
+            String(ins.unidadMedida || ''),
+          // Costo congelado: precio del envase ÷ contenido por la cantidad consumida, a los precios de este momento.
+          ...valorarConsumo(insumoDb, cantidadDesc),
+        },
+      });
+
+      const minimo = Number(insumoDb.stockMinimoAgencia ?? 1);
+      if (nuevaCant <= minimo) {
+        alertas.push({
+          insumoId: insumoDb.id,
+          nombre: insumoDb.nombre,
+          nuevaCant,
+          minimo,
+        });
+      }
+    }
+
+    return { alertas, kardexIds };
+  }
+
+  private async registrarAlertasKit(
+    item: { id: string; codigoSE: string | null; agenciaId: string | null },
+    operadorId: string,
+    alertas: Array<{ insumoId: string; nombre: string; nuevaCant: number; minimo: number }>,
+  ): Promise<void> {
+    const referencia = item.codigoSE || item.id;
     for (const alerta of alertas) {
       try {
         const alertaExistente = await this.prisma.alertaStock.findFirst({

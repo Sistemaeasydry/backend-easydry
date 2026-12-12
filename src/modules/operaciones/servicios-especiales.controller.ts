@@ -11,6 +11,7 @@ import {
   ReanudarServicioEspecialDto,
   ReasignarServicioEspecialDto,
   EditarServicioEspecialDto,
+  RelevoServicioEspecialDto,
 } from './dto/servicios-especiales.dto.js';
 import { AnularServicioEspecialDto } from './dto/aprobaciones.dto.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
@@ -134,6 +135,16 @@ export class ServiciosEspecialesController {
     @CurrentUser() user: any,
   ) {
     return this.service.reasignar(dto, user);
+  }
+
+  // Además del permiso, el servicio exige la función «Coordinador de servicios especiales».
+  @Permiso('especiales.reasignar')
+  @Post('relevar')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Relevar al pulidor de un servicio en pausa: avance, insumos de cada uno y nuevo responsable' })
+  @ApiResponse({ status: 200, description: 'Servicio especial con el relevo registrado' })
+  async relevar(@Body() dto: RelevoServicioEspecialDto, @CurrentUser() user: any) {
+    return this.service.relevar(dto, user);
   }
 
   @Permiso('servicios.especiales.anular')

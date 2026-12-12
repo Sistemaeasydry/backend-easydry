@@ -11,6 +11,7 @@ import {
   IsArray,
   MaxLength,
   Matches,
+  ValidateNested,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
@@ -482,4 +483,50 @@ export class ReanudarServicioEspecialDto {
   @IsString()
   @IsOptional()
   observaciones?: string;
+}
+
+export class InsumoRelevoDto {
+  @ApiProperty({ description: 'ID del insumo de la receta' })
+  @IsString()
+  @IsNotEmpty()
+  insumoId: string;
+
+  @ApiProperty({ description: 'Cantidad que ya usó el pulidor anterior (se descuenta de su kit)' })
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  cantidadAnterior: number;
+}
+
+/** Relevo del pulidor de un servicio especial en pausa (solo el coordinador de servicios especiales). */
+export class RelevoServicioEspecialDto {
+  @ApiProperty({ description: 'ID, OT o clientUuid del servicio especial' })
+  @IsString()
+  @IsNotEmpty()
+  id: string;
+
+  @ApiProperty({ description: 'Pulidor que continúa el servicio' })
+  @IsString()
+  @IsNotEmpty()
+  nuevoOperadorId: string;
+
+  @ApiProperty({ description: 'Avance total del servicio, de 0 a 99', example: 50 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(99, { message: 'El avance debe ser menor que 100%: si ya está terminado, finalízalo.' })
+  porcentaje: number;
+
+  @ApiPropertyOptional({ description: 'Reparto por insumo. Sin un insumo aquí, se reparte según el porcentaje.', type: [InsumoRelevoDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => InsumoRelevoDto)
+  insumos?: InsumoRelevoDto[];
+
+  @ApiPropertyOptional({ description: 'Por qué se releva' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  observacion?: string;
 }
