@@ -1,3 +1,4 @@
+import { asegurarPrecioEnAgencia } from '../../common/utils/disponibilidad-servicio.js';
 import { FUNCION, rolConFuncion, tieneFuncion } from '../../common/permisos/funciones.js';
 import { prepararRetoqueEspecial } from './retoque-especial.js';
 import {
@@ -794,6 +795,40 @@ export class ServiciosEspecialesService {
     }
     const operadorIdFinal = operadoresIds[0];
 
+    // Precio: el que la agencia tiene fijado para ese servicio especial (el catálogo no tiene precio base); se congela en la OT.
+    let catalogoEspecial: { id: number; precio: any; nombre?: string; esRetoque?: boolean } | null = null;
+    if (dto.servicioCatalogoId) {
+      catalogoEspecial = await this.prisma.catalogoServicio.findUnique({
+        where: { id: Number(dto.servicioCatalogoId) },
+        select: { id: true, precio: true, nombre: true, esRetoque: true },
+      });
+    }
+    if (!catalogoEspecial && dto.tipoServicio?.trim()) {
+      const term = dto.tipoServicio.trim();
+      catalogoEspecial = await this.prisma.catalogoServicio.findFirst({
+        where: {
+          categoria: 'ESPECIAL',
+          OR: [
+            { nombre: { equals: term, mode: 'insensitive' } },
+            { codigo: { equals: term, mode: 'insensitive' } },
+          ],
+        },
+        select: { id: true, precio: true, nombre: true, esRetoque: true },
+      });
+    }
+
+    // Disponible solo si la agencia tiene los especiales habilitados y un precio para ese servicio.
+    if (finalAgenciaId && catalogoEspecial && !catalogoEspecial.esRetoque) {
+      const agenciaEsp = await this.prisma.agencia.findUnique({
+        where: { id: finalAgenciaId },
+        select: { tieneServiciosEspeciales: true },
+      });
+      if (!agenciaEsp?.tieneServiciosEspeciales) {
+        throw new BadRequestException('La agencia seleccionada no tiene habilitados los servicios especiales.');
+      }
+      await asegurarPrecioEnAgencia(this.prisma, finalAgenciaId, catalogoEspecial);
+    }
+
     // Validar existencias del kit en custodia del pulidor asignado (móvil o fijo)
     let recetaValidada: any[] | null = null;
     if (operadorIdFinal) {
@@ -809,28 +844,6 @@ export class ServiciosEspecialesService {
       recetaValidada = Array.isArray(dto.recetaInsumos)
         ? dto.recetaInsumos
         : null;
-    }
-
-    // Precio: el que la agencia tiene fijado para ese servicio especial (el catálogo no tiene precio base); se congela en la OT.
-    let catalogoEspecial: { id: number; precio: any } | null = null;
-    if (dto.servicioCatalogoId) {
-      catalogoEspecial = await this.prisma.catalogoServicio.findUnique({
-        where: { id: Number(dto.servicioCatalogoId) },
-        select: { id: true, precio: true },
-      });
-    }
-    if (!catalogoEspecial && dto.tipoServicio?.trim()) {
-      const term = dto.tipoServicio.trim();
-      catalogoEspecial = await this.prisma.catalogoServicio.findFirst({
-        where: {
-          categoria: 'ESPECIAL',
-          OR: [
-            { nombre: { equals: term, mode: 'insensitive' } },
-            { codigo: { equals: term, mode: 'insensitive' } },
-          ],
-        },
-        select: { id: true, precio: true },
-      });
     }
 
     let precioEspecial: number | null = catalogoEspecial ? Number(catalogoEspecial.precio) : null;
@@ -1005,11 +1018,12 @@ export class ServiciosEspecialesService {
       }
       const catalogo = await this.prisma.catalogoServicio.findUnique({
         where: { id: Number(dto.servicioCatalogoId) },
-        select: { id: true, nombre: true, categoria: true, estado: true, precio: true },
+        select: { id: true, nombre: true, categoria: true, estado: true, precio: true, esRetoque: true },
       });
       if (!catalogo) throw new BadRequestException('El servicio indicado no existe en el catálogo.');
       if (catalogo.estado === 'Inactivo') throw new BadRequestException(`El servicio "${catalogo.nombre}" está inactivo y no se puede usar.`);
       if (catalogo.categoria !== 'ESPECIAL') throw new BadRequestException('Solo se puede cambiar a otro servicio especial.');
+      await asegurarPrecioEnAgencia(this.prisma, item.agenciaId, catalogo);
       if (item.operadorId) {
         data.recetaInsumos = await this.assertPulidorTieneInsumosParaOT(
           item.operadorId,

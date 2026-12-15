@@ -276,6 +276,7 @@ describe('listados paginados (base real)', () => {
         where: { id: sede.id },
         data: { servicioIds: [Number(s1), Number(s2)], tieneServiciosEspeciales: false },
       });
+      await env.precios(sede.id);
       const ctx = { agenciaId: sede.id, namerol: 'LIDER' };
       const heredado: any = await catalogoSvc.listServicios({ search: env.marca } as any, ctx);
       expect(heredado.agencia).toMatchObject({ tieneServiciosEspeciales: false, servicioIds: [Number(s1), Number(s2)] });

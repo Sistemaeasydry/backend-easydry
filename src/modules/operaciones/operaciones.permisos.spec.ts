@@ -26,6 +26,7 @@ describe('Servicios: registrar una OT y agregar a una existente son permisos dis
     s1 = await env.catalogo('S1', { precio: 10 });
     s2 = await env.catalogo('S2', { precio: 20 });
     await env.prisma.agencia.update({ where: { id: a1.id }, data: { servicioIds: [s1.id, s2.id] } });
+    await env.precios(a1.id);
     lavador = await env.usuario('lavador', 'LAVADOR', { agenciaId: a1.id });
     await env.prisma.bahiaOperador.create({ data: { bahiaId: bahia.id, operadorId: lavador.id } });
   });

@@ -41,6 +41,7 @@ describe('ServiciosEspecialesService.create — precio congelado desde el catál
 
     const region = await env.region('R1');
     a1 = await env.agencia('A1', { regionId: region.id });
+    await env.prisma.agencia.update({ where: { id: a1.id }, data: { tieneServiciosEspeciales: true } });
     pulidor = await env.usuario('pulidor', 'PULIDOR', { regionId: region.id });
     coordinador = await env.actor((await env.usuario('coord', 'COORD_SERVICIOS_ESPECIALES', { regionId: region.id })).id);
     insumo = await env.insumo('KIT');
@@ -53,6 +54,7 @@ describe('ServiciosEspecialesService.create — precio congelado desde el catál
 
   it('usa el catálogo indicado por servicioCatalogoId y congela su precio', async () => {
     const c = await env.catalogo('ESPECIAL-1', { categoria: 'ESPECIAL', precio: 20 });
+    await env.precios(a1.id, [c.id]);
     const d = dto({ servicioCatalogoId: c.id });
     await service.create(d, coordinador.id, coordinador);
     const fila = await creado(d);
@@ -62,6 +64,7 @@ describe('ServiciosEspecialesService.create — precio congelado desde el catál
 
   it('sin servicioCatalogoId, lo resuelve por el nombre de tipoServicio contra el catálogo ESPECIAL', async () => {
     const c = await env.catalogo('ESPECIAL-2', { categoria: 'ESPECIAL', precio: 30 });
+    await env.precios(a1.id, [c.id]);
     const d = dto({ tipoServicio: c.nombre });
     await service.create(d, coordinador.id, coordinador);
     const fila = await creado(d);
@@ -94,15 +97,25 @@ describe('ServiciosEspecialesService.create — precio congelado desde el catál
     expect(Number((await creado(d)).precio)).toBe(85);
   });
 
-  it('una agencia sin precio fijado para el servicio especial queda con el valor del catálogo (0 si no tiene precio base)', async () => {
-    const c = await env.catalogo('ESPECIAL-5', { categoria: 'ESPECIAL', precio: 0 });
+  it('sin precio en la agencia el servicio especial no está disponible y no se crea nada', async () => {
+    const c = await env.catalogo('ESPECIAL-5', { categoria: 'ESPECIAL', precio: 50 });
     const d = dto({ servicioCatalogoId: c.id });
-    await service.create(d, coordinador.id, coordinador);
-    expect(Number((await creado(d)).precio)).toBe(0);
+    await expect(service.create(d, coordinador.id, coordinador)).rejects.toThrow(/no tiene precio en esta agencia/);
+    expect(await env.prisma.servicioEspecial.count({ where: { codigoSE: d.ordenTrabajoOT.toUpperCase() } })).toBe(0);
+  });
+
+  it('con precio pero con los especiales apagados en la agencia, tampoco se crea', async () => {
+    const c = await env.catalogo('ESPECIAL-6', { categoria: 'ESPECIAL', precio: 50 });
+    await env.precios(a1.id, [c.id]);
+    await env.prisma.agencia.update({ where: { id: a1.id }, data: { tieneServiciosEspeciales: false } });
+    const d = dto({ servicioCatalogoId: c.id });
+    await expect(service.create(d, coordinador.id, coordinador)).rejects.toThrow(/no tiene habilitados los servicios especiales/);
+    await env.prisma.agencia.update({ where: { id: a1.id }, data: { tieneServiciosEspeciales: true } });
   });
 
   it('el precio queda congelado: un cambio posterior del catálogo no afecta a la OT', async () => {
     const c = await env.catalogo('ESPECIAL-3', { categoria: 'ESPECIAL', precio: 40 });
+    await env.precios(a1.id, [c.id]);
     const d = dto({ servicioCatalogoId: c.id });
     await service.create(d, coordinador.id, coordinador);
     await env.prisma.catalogoServicio.update({ where: { id: c.id }, data: { precio: 99 } });

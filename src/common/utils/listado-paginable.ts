@@ -8,9 +8,11 @@ export interface ConfigListadoPaginable<T> {
   columnas: OrdenColumnas;
   /** Orden que ya tenía el listado; solo lo usa el modo heredado. */
   ordenHeredado: unknown[];
+  /** El modo heredado devuelve todo en vez de cortar en 100 (catálogos pequeños que las pantallas necesitan enteros). */
+  heredadoCompleto?: boolean;
   /** Orden por defecto del modo paginado (lo más reciente primero: columna `fecha`). */
   defecto?: { campo: string; dir: 'asc' | 'desc' };
-  buscar: (args: { where: any; orderBy: any; skip: number; take: number }) => Promise<T[]>;
+  buscar: (args: { where: any; orderBy: any; skip: number; take: number | undefined }) => Promise<T[]>;
   contar: (where: any) => Promise<number>;
   /** Transformación de cada página (por ejemplo, agregar campos calculados). */
   mapear?: (items: T[]) => any[] | Promise<any[]>;
@@ -24,7 +26,7 @@ export async function listarPaginable<T>(dto: PaginacionOpcionalDto, cfg: Config
   const { page, pageSize, skip, take, paginado } = paginacionListado(dto);
   const transformar = cfg.mapear ?? ((items: T[]) => items);
   if (!paginado) {
-    return transformar(await cfg.buscar({ where: cfg.where, orderBy: cfg.ordenHeredado, skip: 0, take }));
+    return transformar(await cfg.buscar({ where: cfg.where, orderBy: cfg.ordenHeredado, skip: 0, take: cfg.heredadoCompleto ? undefined : take }));
   }
   const orderBy = resolverOrden(dto.sortField, dto.sortOrder, cfg.columnas, cfg.defecto ?? { campo: 'fecha', dir: 'desc' });
   const [items, total] = await Promise.all([

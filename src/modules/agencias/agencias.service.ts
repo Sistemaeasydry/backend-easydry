@@ -1672,6 +1672,15 @@ export class AgenciasService {
   // PRECIOS POR AGENCIA (cada agencia tiene su propio valor de los servicios generales y especiales; el catálogo no tiene precio base)
   // =========================================================================
 
+  /** Servicios de la agencia: su lista, más todos los especiales si tiene el interruptor de especiales activo. */
+  private async idsHabilitados(agencia: { servicioIds: unknown; tieneServiciosEspeciales?: boolean }): Promise<number[]> {
+    const raw = Array.isArray(agencia.servicioIds) ? agencia.servicioIds : [];
+    const ids = raw.map((id: any) => Number(id)).filter((n: number) => !Number.isNaN(n) && n > 0);
+    if (!agencia.tieneServiciosEspeciales) return ids;
+    const especiales = await this.prisma.catalogoServicio.findMany({ where: { categoria: 'ESPECIAL' }, select: { id: true } });
+    return Array.from(new Set([...ids, ...especiales.map((s) => s.id)]));
+  }
+
   /**
    * Precio de cada servicio GENERAL activo de la agencia: el override propio si existe, o si no el
    * precio global del catálogo. Lo puede consultar cualquiera con `agencias.ver` dentro de su alcance;
@@ -1680,13 +1689,12 @@ export class AgenciasService {
   async listPreciosServicios(dto: ListPreciosAgenciaDto, user?: any) {
     const agencia = await this.prisma.agencia.findUnique({
       where: { id: dto.agenciaId },
-      select: { id: true, nombre: true, regionId: true, servicioIds: true },
+      select: { id: true, nombre: true, regionId: true, servicioIds: true, tieneServiciosEspeciales: true },
     });
     if (!agencia) throw new NotFoundException(`Agencia con ID "${dto.agenciaId}" no encontrada`);
     if (user) this.asegurarAgencia(user, agencia);
 
-    const rawIds = Array.isArray(agencia.servicioIds) ? agencia.servicioIds : [];
-    const ids = rawIds.map((id: any) => Number(id)).filter((n: number) => !Number.isNaN(n) && n > 0);
+    const ids = await this.idsHabilitados(agencia);
 
     const [servicios, overrides] = await Promise.all([
       this.prisma.catalogoServicio.findMany({
@@ -1720,13 +1728,13 @@ export class AgenciasService {
   async setPreciosServicios(dto: SetPreciosAgenciaDto, user?: any) {
     const agencia = await this.prisma.agencia.findUnique({
       where: { id: dto.agenciaId },
-      select: { id: true, nombre: true, regionId: true, servicioIds: true },
+      select: { id: true, nombre: true, regionId: true, servicioIds: true, tieneServiciosEspeciales: true },
     });
     if (!agencia) throw new NotFoundException(`Agencia con ID "${dto.agenciaId}" no encontrada`);
     if (user) this.asegurarAgencia(user, agencia);
 
-    const rawIds = Array.isArray(agencia.servicioIds) ? agencia.servicioIds : [];
-    const habilitados = new Set(rawIds.map((id: any) => Number(id)));
+    const idsAgencia = await this.idsHabilitados(agencia);
+    const habilitados = new Set(idsAgencia);
 
     const idsSolicitados = dto.precios.map((p) => Number(p.catalogoServicioId));
     const noHabilitados = idsSolicitados.filter((id) => !habilitados.has(id));
@@ -1746,6 +1754,12 @@ export class AgenciasService {
       throw new BadRequestException(
         `Los servicios con ID ${invalidos.join(', ')} no existen o no son servicios generales ni especiales.`,
       );
+    }
+
+    // Un especial creado después de activar el interruptor aún no está en la lista de la agencia: se agrega al fijarle precio.
+    const guardados = new Set((Array.isArray(agencia.servicioIds) ? agencia.servicioIds : []).map(Number));
+    if (idsSolicitados.some((id) => !guardados.has(id))) {
+      await this.prisma.agencia.update({ where: { id: agencia.id }, data: { servicioIds: idsAgencia } });
     }
 
     await this.prisma.$transaction(

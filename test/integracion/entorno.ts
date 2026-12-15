@@ -43,6 +43,8 @@ export interface Entorno {
     sufijo: string,
     opts?: { categoria?: 'GENERAL' | 'ESPECIAL'; precio?: number; estado?: string },
   ): Promise<{ id: number; codigo: string; nombre: string }>;
+  /** Fija en la agencia un precio (el del catálogo, o 10) a cada servicio: sin precio el servicio no está disponible en ella. */
+  precios(agenciaId: string, ids?: number[]): Promise<void>;
   maquinaria(sufijo: string, opts?: { agenciaId?: string | null; operadorAsignadoId?: string | null }): Promise<{ id: string; codigo: string }>;
   tipoProducto(sufijo: string): Promise<{ id: string; codigo: string; nombre: string }>;
   /** Insumo con su propia unidad de medida. Nunca toca los insumos reales. */
@@ -269,6 +271,15 @@ export async function abrirEntorno(): Promise<Entorno> {
       });
       rastrear('CatalogoServicio', String(c.id));
       return c;
+    },
+
+    async precios(agenciaId, ids) {
+      const lista = ids ?? (((await prisma.agencia.findUniqueOrThrow({ where: { id: agenciaId } })).servicioIds as number[]) ?? []);
+      const filas = await prisma.catalogoServicio.findMany({ where: { id: { in: lista } }, select: { id: true, precio: true } });
+      await prisma.precioAgenciaServicio.createMany({
+        data: filas.map((f) => ({ agenciaId, catalogoServicioId: f.id, precio: Number(f.precio) > 0 ? f.precio : 10 })),
+        skipDuplicates: true,
+      });
     },
 
     async maquinaria(sufijo, opts = {}) {

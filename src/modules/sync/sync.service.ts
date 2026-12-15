@@ -1,3 +1,4 @@
+import { asegurarPrecioEnAgencia } from '../../common/utils/disponibilidad-servicio.js';
 import {
   Injectable,
   Logger,
@@ -368,6 +369,8 @@ export class SyncService {
               bahiaObj?.agenciaId ||
               currentUser?.agenciaId ||
               currentUser?.agencia?.id;
+            // La OT registrada sin conexión cumple la misma regla que la de la web: sin precio en la agencia no hay servicio.
+            await asegurarPrecioEnAgencia(this.prisma, targetAgenciaId, catalogo);
             const otMutacion = String(
               mut.data?.ordenTrabajoOT || mut.data?.numeroOrden || '',
             ).trim();

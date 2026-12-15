@@ -203,6 +203,7 @@ describe('opciones de servicios del catálogo e insumos (base real)', () => {
     pulido = await env.catalogo('PULIDO', { categoria: 'ESPECIAL' });
     sede = await env.agencia('SEDE');
     await env.prisma.agencia.update({ where: { id: sede.id }, data: { servicioIds: [encerado.id, pulido.id], tieneServiciosEspeciales: false } });
+    await env.precios(sede.id);
     liderSede = await env.actor((await env.usuario('lider', 'LIDER', { agenciaId: sede.id })).id);
     adminGlobal = await env.actor((await env.usuario('admin', 'ADMIN')).id);
 

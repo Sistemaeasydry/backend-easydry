@@ -30,11 +30,13 @@ describe('CatalogosService.listServicios — alcance (base real)', () => {
     pulido = await env.catalogo('PULIDO', { categoria: 'ESPECIAL' });
     fuera = await env.catalogo('FUERA');
 
-    const configurar = (a: { id: string }, ids: number[], nombres: string[], especiales: boolean) =>
-      env.prisma.agencia.update({
+    const configurar = async (a: { id: string }, ids: number[], nombres: string[], especiales: boolean) => {
+      await env.prisma.agencia.update({
         where: { id: a.id },
         data: { servicioIds: ids, serviciosNombres: nombres, tieneServiciosEspeciales: especiales },
       });
+      await env.precios(a.id, ids);
+    };
     norte = await env.agencia('NORTE');
     await configurar(norte, [express.id, pulido.id], [express.nombre], true);
     sinEsp = await env.agencia('SIN-ESP');

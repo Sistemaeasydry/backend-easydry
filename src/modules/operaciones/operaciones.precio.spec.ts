@@ -5,8 +5,8 @@ import { abrirEntorno, type Entorno } from '../../../test/integracion/entorno.js
 /**
  * Integración con la base real (sin mocks).
  *
- * Precio efectivo de una OT general al crearla: override de la agencia si existe, si no el precio global del catálogo;
- * en ambos casos queda congelado en el registro (no se recalcula después).
+ * Una OT general solo se crea si la agencia tiene precio para el servicio; ese precio queda congelado en el registro
+ * (no se recalcula después).
  *
  * Mundo: Agencia A1 con la bahía B1 y tres lavadores vinculados a ella; el servicio "Lavado Express" (precio de
  * catálogo 12,50) está habilitado en A1. Cada prueba usa su propio servicio de catálogo para fijar su precio y su override.
@@ -27,6 +27,12 @@ describe('OperacionesService.create — precio congelado (base real)', () => {
     await env.prisma.agencia.update({ where: { id: a1.id }, data: { servicioIds: [...actuales, c.id] } });
     return c;
   };
+  const fijarPrecio = (id: number, valor: number) =>
+    env.prisma.precioAgenciaServicio.upsert({
+      where: { agenciaId_catalogoServicioId: { agenciaId: a1.id, catalogoServicioId: id } },
+      create: { agenciaId: a1.id, catalogoServicioId: id, precio: valor },
+      update: { precio: valor },
+    });
   const dto = (servicioCatalogoId: number, extra: Record<string, unknown> = {}) =>
     ({
       placa: 'ABC-1234',
@@ -60,6 +66,7 @@ describe('OperacionesService.create — precio congelado (base real)', () => {
 
   it('asigna a la OT todos los lavadores activos seleccionados y vinculados a la bahía', async () => {
     const c = await servicioConPrecio(10);
+    await fijarPrecio(c.id, 10);
     const ids = lavadores.map((l) => l.id);
     // La agencia fija cuántos lavadores caben por bahía: con 3 seleccionados necesita permitir 3.
     await env.prisma.agencia.update({ where: { id: a1.id }, data: { maxLavadoresPorBahia: ids.length } });
@@ -79,10 +86,13 @@ describe('OperacionesService.create — precio congelado (base real)', () => {
     expect(await env.prisma.servicioLavado.count({ where: { ordenTrabajoOT: d.ordenTrabajoOT.toUpperCase() } })).toBe(0);
   });
 
-  it('usa el precio global del catálogo cuando la agencia no tiene override', async () => {
+  it('sin precio en la agencia el servicio no está disponible, aunque el catálogo tenga precio', async () => {
     const c = await servicioConPrecio(12.5);
-    const creado: any = await service.create(dto(c.id), lavadores[0].id);
-    expect(Number((await enBase(creado.id)).precio)).toBe(12.5);
+    const d = dto(c.id);
+    await expect(service.create(d, lavadores[0].id)).rejects.toThrow(/no tiene precio en esta agencia/);
+    await fijarPrecio(c.id, 0); // un precio 0 cuenta como sin precio
+    await expect(service.create(d, lavadores[0].id)).rejects.toThrow(/no tiene precio en esta agencia/);
+    expect(await env.prisma.servicioLavado.count({ where: { ordenTrabajoOT: d.ordenTrabajoOT.toUpperCase() } })).toBe(0);
   });
 
   it('usa el override de la agencia cuando existe, aunque difiera del precio del catálogo', async () => {
@@ -96,6 +106,7 @@ describe('OperacionesService.create — precio congelado (base real)', () => {
     const c = await servicioConPrecio(12.5);
     const otro = await servicioConPrecio(30);
     // Un override del mismo servicio en otra agencia, y uno de otro servicio en esta agencia: ninguno aplica.
+    await fijarPrecio(c.id, 12.5);
     await env.prisma.precioAgenciaServicio.create({ data: { agenciaId: otraAgencia.id, catalogoServicioId: c.id, precio: 1 } });
     await env.prisma.precioAgenciaServicio.create({ data: { agenciaId: a1.id, catalogoServicioId: otro.id, precio: 2 } });
     const creado: any = await service.create(dto(c.id), lavadores[0].id);
@@ -104,9 +115,10 @@ describe('OperacionesService.create — precio congelado (base real)', () => {
 
   it('el precio queda congelado: un cambio posterior del catálogo o del override no afecta a la OT', async () => {
     const c = await servicioConPrecio(10);
+    await fijarPrecio(c.id, 10);
     const creado: any = await service.create(dto(c.id), lavadores[0].id);
     await env.prisma.catalogoServicio.update({ where: { id: c.id }, data: { precio: 99 } });
-    await env.prisma.precioAgenciaServicio.create({ data: { agenciaId: a1.id, catalogoServicioId: c.id, precio: 98 } });
+    await fijarPrecio(c.id, 98);
     expect(Number((await enBase(creado.id)).precio)).toBe(10);
   });
 });

@@ -1,3 +1,4 @@
+import { filtroConPrecioEnAgencia } from '../../common/utils/disponibilidad-servicio.js';
 import { Injectable, BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { CODIGOS_RETOQUE } from '../../common/utils/retoque-catalogo.js';
 import { aUnidadDelInsumo } from '../../common/utils/costo-insumo.js';
@@ -78,7 +79,7 @@ export class CatalogosService {
           ...(ids.length ? [{ id: { in: ids } }] : []),
           ...nombres.map((n: string) => ({ nombre: { equals: n, mode: 'insensitive' } })),
         ];
-        if (porAgencia.length) where.AND = [{ OR: porAgencia }];
+        if (porAgencia.length) where.AND = [{ OR: porAgencia }, filtroConPrecioEnAgencia(efectiveAgenciaId)];
         else where.id = { in: [-1] };
 
         if (!agencia.tieneServiciosEspeciales) {
@@ -125,12 +126,14 @@ export class CatalogosService {
         }),
       }));
 
-    // Sin page/pageSize: como siempre (arreglo, u objeto {servicios, agencia} para roles acotados), con tope de 100.
+    // Sin page/pageSize: el catálogo completo (arreglo, u objeto {servicios, agencia} para roles acotados). Con el tope de 100 los
+    // desplegables y el editor de agencias perdían servicios.
     // Con alguno: página estándar (y `agencia` cuando el rol está acotado a una sede).
     const resultado = await listarPaginable(dto ?? {}, {
       where: combinarWhere(where, busqueda),
       columnas: columnasSimples({ codigo: 'codigo', nombre: 'nombre', categoria: 'categoria', precio: 'precio', tiempo: 'tiempoEstimadoMin', fecha: 'id' }),
       ordenHeredado: [{ codigo: 'asc' }],
+      heredadoCompleto: true,
       buscar: ({ where: w, orderBy, skip, take }) =>
         this.prisma.catalogoServicio.findMany({
           where: w,

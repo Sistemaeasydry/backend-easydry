@@ -56,6 +56,7 @@ describe('Servicios: el consumo de insumos guarda su costo congelado (base real)
     servicio = await env.catalogo('COSTO', { precio: 10 });
     await env.prisma.recetaInsumo.create({ data: { catalogoServicioId: servicio.id, insumoId: insumo.id, cantidadUsada: 2, unidadConsumoId: unidadId } });
     await env.prisma.agencia.update({ where: { id: agencia.id }, data: { servicioIds: [servicio.id] } });
+    await env.precios(agencia.id);
   });
 
   afterAll(async () => {
@@ -90,6 +91,7 @@ describe('Servicios: el consumo de insumos guarda su costo congelado (base real)
     await env.prisma.recetaInsumo.create({ data: { catalogoServicioId: lavado.id, insumoId: liquido.id, cantidadUsada: 10, unidadConsumoId: ml.id } });
     const actuales = ((await env.prisma.agencia.findUniqueOrThrow({ where: { id: agencia.id } })).servicioIds as number[]) ?? [];
     await env.prisma.agencia.update({ where: { id: agencia.id }, data: { servicioIds: [...actuales, lavado.id] } });
+    await env.precios(agencia.id);
 
     const creado: any = await service.create(
       { placa: 'CST-0002', modelo: 'Corolla', servicioCatalogoId: lavado.id, bahiaId: bahia.id, ordenTrabajoOT: `${env.marca}-OT-LIQUIDO`.toUpperCase(), fotoIngresoUrl: 'https://x/ingreso.mp4' } as any,

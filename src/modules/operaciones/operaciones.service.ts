@@ -1,3 +1,4 @@
+import { asegurarPrecioEnAgencia } from '../../common/utils/disponibilidad-servicio.js';
 import { FUNCION, rolConFuncion, tieneFuncion } from '../../common/permisos/funciones.js';
 import { HISTORIAL_APROBADOR_DIAS } from '../../common/permisos/historial-aprobador.js';
 import { Injectable, NotFoundException, BadRequestException, ForbiddenException, Optional, Logger } from '@nestjs/common';
@@ -717,6 +718,8 @@ export class OperacionesService {
       }
     }
 
+    await asegurarPrecioEnAgencia(this.prisma, agenciaId, catalogo);
+
     // Precio efectivo de este servicio para esta agencia (override si lo fijó un admin, si no el precio
     // global del catálogo), congelado en la OT: cambios posteriores al precio no la afectan.
     const precioResuelto = await this.precioEfectivo(resolvedCatalogoId, catalogo.precio, agenciaId);
@@ -992,6 +995,7 @@ export class OperacionesService {
     if (!permitidos.includes(nuevoId)) {
       throw new BadRequestException(`El servicio "${catalogo.nombre}" no está en la lista de servicios de la agencia "${agencia.nombre}".`);
     }
+    await asegurarPrecioEnAgencia(this.prisma, agencia.id, catalogo);
     if (servicio.ordenTrabajoOT) await this._validarOTServicioGeneral(servicio.ordenTrabajoOT, servicio.placa, [nuevoId]);
 
     // Stock: lo disponible más lo que se va a devolver del servicio anterior.

@@ -54,6 +54,7 @@ describe('Servicios: cambiar el servicio de una OT y anular devuelven los insumo
     await receta(sB.id, iB.id, 2); // la agencia solo tiene 1: no alcanza
     await receta(sC.id, iA.id, 3);
     await env.prisma.agencia.update({ where: { id: agencia.id }, data: { servicioIds: [sA.id, sB.id, sC.id] } });
+    await env.precios(agencia.id, [sA.id, sB.id]);
     // La agencia tiene fijado su propio precio para el servicio C.
     await env.prisma.precioAgenciaServicio.create({ data: { agenciaId: agencia.id, catalogoServicioId: sC.id, precio: 55 } });
   });

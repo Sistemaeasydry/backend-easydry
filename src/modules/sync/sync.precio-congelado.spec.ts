@@ -8,7 +8,7 @@ import { abrirEntorno, type Entorno } from '../../../test/integracion/entorno.js
  * Integración con la base real (sin mocks).
  *
  * Las OT que se registran desde la app llegan por la sincronización y deben quedar atadas a su precio igual que las de la
- * web: el de la agencia (override) o, si no hay, el del catálogo. Cambiar los precios después no modifica la OT.
+ * web: el de la agencia. Sin precio en la agencia el servicio no está disponible. Cambiar los precios después no modifica la OT.
  *
  * Mundo: Agencia A1 con la bahía B1, un líder (quien registra las OT desde la app) y un servicio de catálogo habilitado en A1.
  */
@@ -68,14 +68,9 @@ describe('sincronización de una OT nueva — precio congelado (base real)', () 
     await env.cerrar();
   });
 
-  it('queda con el precio del catálogo cuando la agencia no tiene precio propio, y no cambia si el catálogo cambia', async () => {
-    const ot = await crearDesdeLaApp();
-    expect(Number(ot.precio)).toBe(12.5);
-
-    await env.prisma.catalogoServicio.update({ where: { id: catalogo.id }, data: { precio: 99 } });
-    const despues = await env.prisma.servicioLavado.findUniqueOrThrow({ where: { id: ot.id } });
-    expect(Number(despues.precio)).toBe(12.5);
-    await env.prisma.catalogoServicio.update({ where: { id: catalogo.id }, data: { precio: 12.5 } });
+  it('sin precio en la agencia, la sincronización no crea la OT', async () => {
+    await expect(crearDesdeLaApp()).rejects.toThrow();
+    expect(await env.prisma.servicioLavado.count({ where: { bahiaId: bahia.id } })).toBe(0);
   });
 
   it('queda con el precio de la agencia cuando existe, y no cambia si ese precio cambia', async () => {

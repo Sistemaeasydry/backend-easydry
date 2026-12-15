@@ -66,6 +66,7 @@ describe.skipIf(!(await duckdbDisponible))('sync: idempotencia contra servicios 
     bahia = await env.bahia('S1', agencia.id);
     catalogo = await env.catalogo('SYNC');
     await env.prisma.agencia.update({ where: { id: agencia.id }, data: { servicioIds: [catalogo.id] } });
+    await env.precios(agencia.id);
     lider = await env.usuario('lider', 'LIDER', { agenciaId: agencia.id });
     // El rol LIDER no crea servicios especiales: esas mutaciones las empuja el Super Admin sembrado.
     superAdminId = (await env.cuentaDeSistema('SUPER_ADMIN')).id;
