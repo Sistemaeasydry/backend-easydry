@@ -59,7 +59,7 @@ describe('TimbradasService (base real)', () => {
     await crear('lavador2', 'LAVADOR', { agenciaId: agencia.id, regionId: region.id });
     await crear('lavadorSinUb', 'LAVADOR', { agenciaId: agenciaSinUbicacion.id, regionId: region.id });
     await crear('lavadorOtra', 'LAVADOR', { agenciaId: otraAgencia.id });
-    await crear('lavadorSinAgencia', 'LAVADOR', { regionId: region.id });
+    await crear('lavadorSinAgencia', 'LAVADOR');
     await crear('asistente', 'ASISTENTE_BODEGA', { bodegaId: bodega.id, regionId: region.id });
     await crear('tecnico', 'TECNICO', { regionId: region.id });
     await crear('lider', 'LIDER', { agenciaId: agencia.id, regionId: region.id });
@@ -155,12 +155,30 @@ describe('TimbradasService (base real)', () => {
     await expect(service.registrar({ fotoUrl: `rrhh/timbradas/${ids.lavadorSinUb}/x.mp4`, origen: 'APP' } as never, actores.lavadorSinUb)).rejects.toThrow('debe ser una foto');
   });
 
-  it('con la agencia sin ubicación no se puede timbrar, aunque mande GPS, y se avisa a los administradores', async () => {
+  it('con la agencia fija sin ubicación, igual timbra en otra agencia con ubicación de su región', async () => {
     a(OCHO_Y_MEDIA);
-    await expect(marcar('lavadorSinUb')).rejects.toMatchObject({ response: { codigo: 'SIN_REFERENCIA', message: expect.stringContaining('aún no tiene su ubicación configurada') } });
-    expect(await env.prisma.timbrada.count({ where: { userId: ids.lavadorSinUb } })).toBe(0);
-    const aviso = await env.esperar(() => env.prisma.notification.findFirst({ where: { tipo: 'UBICACION_FALTANTE', entidadId: agenciaSinUbicacion.id } }));
-    expect(aviso.titulo).toBe('Falta la ubicación de un sitio');
+    const r = await marcar('lavadorSinUb');
+    expect(r).toMatchObject({ verificacion: 'VERIFICADA', sitio: { tipo: 'AGENCIA', nombre: agencia.nombre } });
+  });
+
+  it('el personal de agencia (lavador, líder…) timbra en cualquier agencia con ubicación de su región, no solo en la suya', async () => {
+    a(OCHO_Y_MEDIA);
+    // la agencia fija del líder y la del lavadorSinUb son distintas: aquí marca en la que tiene ubicación de su misma región
+    const r = await marcar('lavadorSinUb');
+    expect(r.sitio.nombre).toBe(agencia.nombre);
+    expect(r.sitio.nombre).not.toBe('rrhh-sin');
+  });
+
+  it('con agencia fija pero sin región, vale su propia agencia aunque no tenga región', async () => {
+    a(OCHO_Y_MEDIA);
+    const enOtra = { latitud: QUITO.latitud + 0.3, longitud: QUITO.longitud };
+    await env.prisma.agencia.update({ where: { id: otraAgencia.id }, data: { ...enOtra, radioTimbradaM: 100 } });
+    try {
+      const r = await marcar('lavadorOtra', { ...enOtra, precisionM: 10 });
+      expect(r).toMatchObject({ verificacion: 'VERIFICADA', sitio: { tipo: 'AGENCIA' } });
+    } finally {
+      await env.prisma.agencia.update({ where: { id: otraAgencia.id }, data: { latitud: null, longitud: null } });
+    }
   });
 
   it('el personal de bodega (administración) timba en su bodega y también en cualquier agencia con ubicación', async () => {
@@ -181,7 +199,7 @@ describe('TimbradasService (base real)', () => {
 
   it('quien no tiene agencia asignada no puede timbrar', async () => {
     a(OCHO_Y_MEDIA);
-    await expect(marcar('lavadorSinAgencia')).rejects.toMatchObject({ response: { codigo: 'SIN_SITIO', message: expect.stringContaining('una agencia asignada') } });
+    await expect(marcar('lavadorSinAgencia')).rejects.toMatchObject({ response: { codigo: 'SIN_REFERENCIA', message: expect.stringContaining('no se puede validar tu timbrada') } });
     expect(await env.prisma.timbrada.count({ where: { userId: ids.lavadorSinAgencia } })).toBe(0);
   });
 
@@ -238,13 +256,12 @@ describe('TimbradasService (base real)', () => {
     expect(conUbicacion.ventanas).toEqual({ entrada: { desde: '00:00', hasta: '23:59' }, salida: { desde: '00:00', hasta: '23:59' } });
     expect(await service.estado(actores.lavador2)).toMatchObject({ tipoActual: 'SALIDA', puedeTimbrar: true });
     expect(conUbicacion.marcasHoy.map((m) => m.tipo)).toEqual(['ENTRADA', 'SALIDA']);
-    expect(conUbicacion.sitios).toEqual([{ tipo: 'AGENCIA', nombre: agencia.nombre, radioM: 100, tieneUbicacion: true }]);
-    expect(conUbicacion.modo).toBe('AGENCIA_ASIGNADA');
+    expect(conUbicacion.sitios).toEqual([]);
+    expect(conUbicacion.modo).toBe('CUALQUIER_AGENCIA');
     expect(await service.estado(actores.asistente)).toMatchObject({ modo: 'CUALQUIER_AGENCIA', exigeUbicacion: true });
     expect(await service.estado(actores.tecnico, 'WEB')).toMatchObject({ modo: 'CUALQUIER_AGENCIA', exigeUbicacion: true, radioM: 100, sitios: [] });
     // sin una agencia o bodega con ubicación contra la cual validar, hoy no puede timbrar
-    expect(await service.estado(actores.lavadorSinUb)).toMatchObject({ puedeTimbrar: false, motivoBloqueo: expect.stringContaining('ubicación configurada') });
-    expect(await service.estado(actores.lavadorSinAgencia)).toMatchObject({ puedeTimbrar: false, motivoBloqueo: expect.stringContaining('una agencia asignada') });
+    expect(await service.estado(actores.lavadorSinAgencia)).toMatchObject({ puedeTimbrar: false, motivoBloqueo: expect.stringContaining('no se puede validar tu timbrada') });
   });
 
   it('mias devuelve solo mis marcas', async () => {

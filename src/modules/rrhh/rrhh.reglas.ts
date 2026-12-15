@@ -108,7 +108,7 @@ export function sinReferencia(sitios: readonly SitioReferencia[], modo: ModoTimb
   if (conUbicacion.length > 0) return null;
   if (sitios.length === 0) {
     if (modo === 'CUALQUIER_AGENCIA') {
-      return { motivo: 'SIN_REFERENCIA', mensaje: 'Aún no hay agencias con ubicación configurada, así que no se puede validar tu timbrada. Avisa a un administrador.', sitioSinUbicacion: [] };
+      return { motivo: 'SIN_REFERENCIA', mensaje: 'No hay agencias con ubicación configurada para ti (en tu región o la tuya fija), así que no se puede validar tu timbrada. Avisa a un administrador.', sitioSinUbicacion: [] };
     }
     const sitio = modo === 'BODEGA' ? 'una bodega' : 'una agencia';
     return { motivo: 'SIN_SITIO', mensaje: `No tienes ${sitio} asignada, así que no se puede validar tu ubicación para timbrar. Pide a un administrador que te la asigne.`, sitioSinUbicacion: [] };

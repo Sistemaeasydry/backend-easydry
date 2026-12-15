@@ -60,19 +60,19 @@ export class TimbradasService {
    *  - OPERADOR: solo en su agencia asignada. El técnico, que trabaja en varias agencias, en cualquiera de su región.
    * Si el rol no trae categoría (sesiones antiguas, pruebas con roles armados a mano) se decide por el nombre del rol, como antes.
    */
-  /** Pulidor móvil = pulidor sin agencia asignada (el fijo siempre tiene una). */
-  private esPulidorMovil(user: any): boolean {
-    return tieneFuncion(user, FUNCION.PULIDOR) && !user?.agenciaId;
-  }
-
   private modoDe(user: any): ModoTimbrada {
     const categoria = user?.roleDetails?.categoria ?? user?.role?.categoria;
     if (categoria === 'ADMINISTRACION') return 'CUALQUIER_AGENCIA';
-    if (categoria === 'OPERADOR') return tieneFuncion(user, FUNCION.TECNICO) || this.esPulidorMovil(user) ? 'CUALQUIER_AGENCIA' : 'AGENCIA_ASIGNADA';
+    // El personal operativo (con agencia fija o sin ella) puede timbrar en cualquier agencia de su región: ver `sitiosDe`.
+    if (categoria === 'OPERADOR') return 'CUALQUIER_AGENCIA';
     if (tieneAlgunaFuncion(user, [FUNCION.COORD_BODEGA, FUNCION.ASISTENTE_BODEGA])) return 'BODEGA';
-    if (tieneFuncion(user, FUNCION.PULIDOR)) return user?.agenciaId ? 'AGENCIA_ASIGNADA' : 'CUALQUIER_AGENCIA';
-    if (tieneAlgunaFuncion(user, [FUNCION.LAVADOR, FUNCION.AUXILIAR, FUNCION.LIDER, FUNCION.BACKUP, FUNCION.LIDER_AGENCIA])) return 'AGENCIA_ASIGNADA';
     return 'CUALQUIER_AGENCIA';
+  }
+
+  /** Personal que se mueve entre agencias de su región: el operativo, el técnico y quien tiene agencia fija (lavador, auxiliar, líder, backup, pulidor). */
+  private esDeAgencias(user: any): boolean {
+    return (user?.roleDetails?.categoria ?? user?.role?.categoria) === 'OPERADOR'
+      || tieneAlgunaFuncion(user, [FUNCION.TECNICO, FUNCION.PULIDOR, FUNCION.LAVADOR, FUNCION.AUXILIAR, FUNCION.LIDER, FUNCION.BACKUP, FUNCION.LIDER_AGENCIA]);
   }
 
   /** Sitios contra los que se valida la marca de este usuario, con su ubicación. */
@@ -92,12 +92,19 @@ export class TimbradasService {
       return a ? [aSitio(a, 'AGENCIA')] : [];
     }
     // Cualquier agencia: solo cuentan las activas con ubicación guardada; si ninguna la tiene, no se puede timbrar.
-    // El técnico (rol operador con categoría) solo en las de su región; sin región asignada no tiene dónde timbrar.
-    // El pulidor móvil (sin agencia) se valida igual que el técnico: en las agencias con ubicación de su región.
-    const soloSuRegion = this.esPulidorMovil(user) || ((user?.roleDetails?.categoria ?? user?.role?.categoria) === 'OPERADOR' && tieneFuncion(user, FUNCION.TECNICO));
-    if (soloSuRegion && !user.regionId) return [];
+    // El personal de agencias (operativo, técnico, pulidor, lavador…) solo en las de su región y, si tiene una fija, también en ella aunque sea
+    // de otra región. La región es la suya o, si no tiene, la de su agencia fija. Sin región ni agencia no tiene dónde timbrar.
+    const soloSuRegion = this.esDeAgencias(user);
+    let regionId: string | null = user.regionId ?? null;
+    if (soloSuRegion && !regionId && user.agenciaId) {
+      regionId = (await this.prisma.agencia.findUnique({ where: { id: user.agenciaId }, select: { regionId: true } }))?.regionId ?? null;
+    }
+    if (soloSuRegion && !regionId && !user.agenciaId) return [];
+    const restriccion = soloSuRegion
+      ? { OR: [...(regionId ? [{ regionId }] : []), ...(user.agenciaId ? [{ id: user.agenciaId as string }] : [])] }
+      : {};
     const agencias = await this.prisma.agencia.findMany({
-      where: { estado: 1, latitud: { not: null }, longitud: { not: null }, ...(soloSuRegion ? { regionId: user.regionId } : {}) },
+      where: { estado: 1, latitud: { not: null }, longitud: { not: null }, ...restriccion },
       select: campos,
     });
     const sitios = agencias.map((a) => aSitio(a, 'AGENCIA'));
