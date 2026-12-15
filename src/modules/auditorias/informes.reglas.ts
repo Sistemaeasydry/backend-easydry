@@ -68,10 +68,10 @@ export function huellaContenido(i: any): string {
 export const nombreNormalizado = (s: string): string =>
   String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
-/** A qué estados puede pasar un informe: solo de borrador a guardado, y de ahí no se vuelve. */
+/** A qué estados puede pasar un informe: de borrador a guardado y, solo al rechazarlo (antes de aprobarlo), de guardado de vuelta a borrador. */
 export const TRANSICIONES: Record<EstadoInforme, readonly EstadoInforme[]> = {
   BORRADOR: ['GUARDADO'],
-  GUARDADO: [],
+  GUARDADO: ['BORRADOR'],
 };
 
 export const puedePasarA = (desde: string, hacia: EstadoInforme): boolean =>

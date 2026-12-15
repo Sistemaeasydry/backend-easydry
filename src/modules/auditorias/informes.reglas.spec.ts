@@ -14,9 +14,10 @@ import {
 } from './informes.reglas.js';
 
 describe('estados del informe de inspección', () => {
-  it('tiene solo dos estados: de borrador a guardado, y de ahí no se vuelve', () => {
+  it('tiene solo dos estados: de borrador a guardado y, al rechazarlo, de guardado de vuelta a borrador', () => {
     expect(puedePasarA('BORRADOR', 'GUARDADO')).toBe(true);
-    expect(puedePasarA('GUARDADO', 'BORRADOR')).toBe(false);
+    expect(puedePasarA('GUARDADO', 'BORRADOR')).toBe(true);
+    expect(puedePasarA('BORRADOR', 'BORRADOR')).toBe(false);
     expect(puedePasarA('GUARDADO', 'GUARDADO')).toBe(false);
   });
 

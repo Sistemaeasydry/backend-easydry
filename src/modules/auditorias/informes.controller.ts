@@ -12,7 +12,7 @@ import {
   ListPlanesDto,
   SeguimientoPlanDto,
 } from './dto/informes.dto.js';
-import { AprobarInformeDto, FirmarInformeDto, ValidarSelloDto } from './dto/sellos.dto.js';
+import { AprobarInformeDto, FirmarInformeDto, RechazarInformeDto, ValidarSelloDto } from './dto/sellos.dto.js';
 import { InformesInspeccionService } from './informes.service.js';
 
 @ApiTags('Auditorías — Informes de inspección (100% POST)')
@@ -141,6 +141,14 @@ export class InformesInspeccionController {
   @ApiOperation({ summary: 'Aprobar un informe guardado firmando la recepción (solo Admin y Super Admin)' })
   aprobar(@Body() dto: AprobarInformeDto, @CurrentUser() user: any) {
     return this.informes.aprobar(dto, user);
+  }
+
+  @Permiso('informes.aprobar')
+  @Post('rechazar')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Rechazar un informe guardado: vuelve a borrador para quien lo elaboró, con el motivo (solo Admin y Super Admin)' })
+  rechazar(@Body() dto: RechazarInformeDto, @CurrentUser() user: any) {
+    return this.informes.rechazar(dto, user);
   }
 
   @Permiso('informes.crear')

@@ -323,7 +323,7 @@ export const PAGINAS: readonly PaginaDef[] = [
     accion('informes.firmar', 'Registrar observaciones y calificación', ['informes.firmar']),
     accion('informes.seguimiento', 'Dar seguimiento a los planes de acción', ['informes.seguimiento']),
     accion('informes.administrar', 'Editar y eliminar informes de otros', ['informes.administrar']),
-    accion('informes.aprobar', 'Aprobar informes y firmar la recepción', ['informes.aprobar']),
+    accion('informes.aprobar', 'Aprobar o rechazar informes y firmar la recepción', ['informes.aprobar']),
     accion('informes.eliminar', 'Eliminar borradores', ['informes.eliminar']),
   ]),
 

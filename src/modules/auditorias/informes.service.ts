@@ -26,7 +26,7 @@ import {
   PlanAccionDto,
   SeguimientoPlanDto,
 } from './dto/informes.dto.js';
-import { AprobarInformeDto, FirmarInformeDto, ValidarSelloDto } from './dto/sellos.dto.js';
+import { AprobarInformeDto, FirmarInformeDto, RechazarInformeDto, ValidarSelloDto } from './dto/sellos.dto.js';
 import { SellosService } from './sellos.service.js';
 import { CryptoService } from '../../common/crypto/crypto.service.js';
 import {
@@ -130,6 +130,8 @@ export class InformesInspeccionService {
       puedeSeguimiento: i.estado === 'GUARDADO' && tienePermiso(user, 'informes.seguimiento'),
       // Aprobar (y firmar la recepción) es solo de un Admin o Super Admin, y solo de un informe guardado que aún no se aprobó.
       puedeAprobar: i.estado === 'GUARDADO' && !i.aprobadoEn && this.esAdmin(user) && tienePermiso(user, 'informes.aprobar'),
+      // Rechazar devuelve el informe a su autor: mismas condiciones que aprobar.
+      puedeRechazar: i.estado === 'GUARDADO' && !i.aprobadoEn && this.esAdmin(user) && tienePermiso(user, 'informes.aprobar'),
     };
   }
 
@@ -537,8 +539,16 @@ export class InformesInspeccionService {
         detalle: h.detalle,
         createdAt: h.createdAt.toISOString(),
       })),
+      rechazo: this.ultimoRechazo(i),
       permisos: this.permisosSobre(i, user),
     };
+  }
+
+  /** Si el informe volvió a borrador por un rechazo: quién, cuándo y por qué (el aviso se quita en cuanto se vuelve a guardar). */
+  private ultimoRechazo(i: { estado: string; historial?: any[] }) {
+    if (i.estado !== 'BORRADOR') return null;
+    const h = (i.historial ?? []).filter((x) => x.accion === 'RECHAZADO').sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+    return h ? { motivo: h.detalle ?? '', porNombre: h.usuarioNombre, en: h.createdAt.toISOString() } : null;
   }
 
   // ───────────────────────── Crear y editar (borrador) ─────────────────────────
@@ -818,6 +828,56 @@ export class InformesInspeccionService {
     });
     await this.notificarAdjuntos(informe.id);
     return this.detail(informe.id, user);
+  }
+
+  /**
+   * Rechaza un informe guardado que aún no se aprobó: vuelve a borrador para quien lo elaboró, que puede modificarlo todo (incluida la agencia).
+   * Las firmas siguen valiendo solo si el contenido no cambia (se anulan solas al editar). Las tareas de RRHH pendientes que nacieron de sus planes
+   * se cancelan y se desligan del plan, para que al volver a guardar se creen de nuevo con los datos corregidos.
+   */
+  async rechazar(dto: RechazarInformeDto, user: any) {
+    const informe = await this.cargar(dto.informeId, user);
+    if (!this.permisosSobre(informe, user).puedeRechazar) {
+      throw new ForbiddenException(
+        informe.aprobadoEn ? 'El informe ya está aprobado: no se puede rechazar.' : informe.estado !== 'GUARDADO' ? 'Solo se rechaza un informe ya guardado.' : 'Solo un Admin o Super Admin rechaza los informes.',
+      );
+    }
+    const motivo = texto(dto.motivo);
+    if (motivo.length < 3) throw new BadRequestException('Escribe el motivo del rechazo.');
+    const quien = texto(user?.nombre) || apellidosNombres(user);
+    const canceladas: Array<{ id: string; titulo: string; asignadoAId: string }> = [];
+    await this.cambiarEstado(informe, 'BORRADOR', user, 'RECHAZADO', motivo, { guardadoEn: null }, async (tx) => {
+      const tareas = await tx.tareaRrhh.findMany({ where: { informeId: informe.id, estado: 'PENDIENTE' }, select: { id: true, titulo: true, asignadoAId: true } });
+      for (const t of tareas) {
+        await tx.tareaRrhh.update({
+          where: { id: t.id },
+          data: {
+            estado: 'CANCELADA',
+            canceladaEn: new Date(),
+            motivoCancelacion: `Informe ${informe.numero} rechazado: ${motivo}`.slice(0, 500),
+            planId: null,
+            historial: { create: { accion: 'CANCELADA', actorId: String(user.id), detalle: `Informe ${informe.numero} rechazado` } },
+          },
+        });
+        canceladas.push(t);
+      }
+    });
+    try {
+      await this.notifications?.notificarUsuarios(
+        [informe.inspectorId],
+        'Informe de inspección rechazado',
+        `${informe.numero} · ${informe.agencia?.nombre ?? ''}: ${quien} lo devolvió. Motivo: ${motivo}`.slice(0, 300),
+        { informeId: informe.id, numero: informe.numero },
+        { tipo: 'INFORME_INSPECCION_RECHAZADO', entidadTipo: 'INFORME_INSPECCION', entidadId: informe.id },
+      );
+      for (const t of canceladas) {
+        await this.notifications?.notificarUsuarios([t.asignadoAId], 'Tarea cancelada', `«${t.titulo}» se canceló porque el informe ${informe.numero} fue rechazado.`, { tareaId: t.id, informeId: informe.id }, { tipo: 'TAREA_CANCELADA', entidadTipo: 'TAREA_RRHH', entidadId: t.id });
+      }
+    } catch {
+      // El aviso es un extra: el informe queda rechazado igual.
+    }
+    // El informe vuelve a ser un borrador privado de su autor: quien lo rechaza ya no lo ve.
+    return { success: true, informeId: informe.id };
   }
 
   /**

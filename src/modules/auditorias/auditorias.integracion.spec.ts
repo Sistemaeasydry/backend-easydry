@@ -430,6 +430,36 @@ describe('auditorías (informes de inspección y 5S) — base real', () => {
       const adm = await informes.resumen(u.admin);
       expect(adm.total).toBeGreaterThanOrEqual(2);
     });
+
+    it('un Admin rechaza un informe guardado: vuelve a borrador para su autor, con el motivo, y se puede corregir hasta la agencia', async () => {
+      const x = await informes.create({ ...base(), agenciaId: ag.B.id, calificacion: 'BUENO' }, u.admin);
+      rastrearInforme(x.id);
+      for (const [tipo, nombre] of [['RESPONSABLE', 'Ana Ruiz'], ['JEFE_TALLER', 'Mario Lopez'], ['LIDER_BAHIA', 'Luis Paz']]) {
+        await informes.firmar({ informeId: x.id, tipo, nombre, imagen: PNG }, u.admin);
+      }
+      // Un borrador no se rechaza.
+      await expect(informes.rechazar({ informeId: x.id, motivo: 'Agencia equivocada' }, u.admin)).rejects.toThrow(/ya guardado/);
+      await informes.guardar(x.id, u.admin);
+      // Solo Admin o Super Admin; el motivo es obligatorio.
+      await expect(informes.rechazar({ informeId: x.id, motivo: 'Agencia equivocada' }, u.supervisor)).rejects.toThrow();
+      await expect(informes.rechazar({ informeId: x.id, motivo: ' ' }, u.admin)).rejects.toThrow(/motivo/);
+      const r = await informes.rechazar({ informeId: x.id, motivo: 'Agencia equivocada' }, u.admin);
+      expect(r.success).toBe(true);
+
+      const vuelto = await informes.detail(x.id, u.admin);
+      expect(vuelto.estado).toBe('BORRADOR');
+      expect(vuelto.guardadoEn).toBeNull();
+      expect(vuelto.rechazo).toMatchObject({ motivo: 'Agencia equivocada' });
+      expect(vuelto.permisos).toMatchObject({ puedeEditar: true, puedeRechazar: false });
+      expect(vuelto.historial.map((h: any) => h.accion)).toContain('RECHAZADO');
+      expect(await env.prisma.notification.count({ where: { entidadId: x.id, tipo: 'INFORME_INSPECCION_RECHAZADO' } })).toBe(1);
+
+      // El autor lo puede modificar todo, incluida la agencia; al cambiarla, las firmas hechas dejan de valer.
+      const corregido = await informes.update({ ...base(), id: x.id, agenciaId: ag.A.id, calificacion: 'BUENO' }, u.admin);
+      expect(corregido.agencia.id).toBe(ag.A.id);
+      expect(corregido.estado).toBe('BORRADOR');
+      await expect(informes.guardar(x.id, u.admin)).rejects.toThrow(/Antes de guardar/);
+    });
   });
 
   describe('auditoría 5S (tres formatos)', () => {

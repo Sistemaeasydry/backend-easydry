@@ -65,6 +65,14 @@ export class AprobarInformeDto {
   @IsString() imagen!: string;
 }
 
+/** Rechaza un informe guardado y aún no aprobado: vuelve a borrador para quien lo elaboró. */
+export class RechazarInformeDto {
+  @ApiProperty({ format: 'uuid', description: 'ID del informe a rechazar' })
+  @IsUUID() informeId!: string;
+  @ApiProperty({ minLength: 3, maxLength: 1000, description: 'Qué debe corregir quien elaboró el informe' })
+  @IsString() @MinLength(3) @MaxLength(1000) motivo!: string;
+}
+
 /** Firma capturada en pantalla de una de las cuatro firmas del informe. */
 export class FirmarInformeDto {
   @ApiProperty({ format: 'uuid', description: 'ID del informe a firmar' })
