@@ -287,7 +287,7 @@ export class TimbradasService {
     const personas = await this.prisma.user.findMany({
       // Solo personal activo: quien ya no trabaja no sale en las listas ni se evalúa su horario.
       where: { AND: [whereEquipoRrhh(user, alcance), { estado: 1 }, ...(dto.userId ? [{ id: dto.userId }] : [])] } as any,
-      select: { id: true, name: true, lastname: true, nivel: true, createdAt: true, role: { select: { namerol: true, capacidades: true, categoria: true } } },
+      select: { id: true, name: true, lastname: true, nivel: true, createdAt: true, role: { select: { namerol: true, capacidades: true, categoria: true } }, region: { select: { nombre: true } }, agencia: { select: { regionRel: { select: { nombre: true } } } }, bodega: { select: { region: { select: { nombre: true } } } } },
     });
     if (!personas.length) return { filas: [], personas: [], evaluacion: [] };
     const filas = await this.prisma.timbrada.findMany({
@@ -295,7 +295,7 @@ export class TimbradasService {
       orderBy: [{ fechaDia: 'desc' }, { marcadaEn: 'asc' }],
       take: FILAS_MAXIMAS,
     });
-    const mapa = new Map(personas.map((p) => [p.id, { id: p.id, nombre: apellidosNombres(p), rol: p.role?.namerol ?? '', departamento: p.role?.categoria ?? null, nivel: p.nivel ?? null, obligatoria: !!p.role?.capacidades?.includes('rrhh.timbrada.obligatoria') }]));
+    const mapa = new Map(personas.map((p) => [p.id, { id: p.id, nombre: apellidosNombres(p), rol: p.role?.namerol ?? '', departamento: p.role?.categoria ?? null, nivel: p.nivel ?? null, region: p.region?.nombre ?? p.agencia?.regionRel?.nombre ?? p.bodega?.region?.nombre ?? null, obligatoria: !!p.role?.capacidades?.includes('rrhh.timbrada.obligatoria') }]));
     const resultado = await this.presentar(filas, mapa);
     // Se evalúa a todos: quien tiene la timbrada obligatoria, contra su horario; quien no, solo con el registro de sus marcas («No obligatorio timbrar»).
     const evaluacion = await this.horarios.evaluar(personas.map((p) => ({ id: p.id, createdAt: p.createdAt, obligatoria: !!p.role?.capacidades?.includes('rrhh.timbrada.obligatoria') })), desde, hasta, filas);
