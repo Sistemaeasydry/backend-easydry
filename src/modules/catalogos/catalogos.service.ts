@@ -77,6 +77,9 @@ export class CatalogosService {
         // Por id o por nombre (la sede guarda ambos). Sin ninguno → vacío (nunca catálogo global).
         const porAgencia = [
           ...(ids.length ? [{ id: { in: ids } }] : []),
+          // Con los especiales activados, todos los especiales son de la agencia aunque su lista guardada no los traiga (un especial creado
+          // después, o una lista dañada): lo que decide si están disponibles es el precio de la agencia.
+          ...(agencia.tieneServiciosEspeciales ? [{ categoria: 'ESPECIAL' }] : []),
           ...nombres.map((n: string) => ({ nombre: { equals: n, mode: 'insensitive' } })),
         ];
         if (porAgencia.length) where.AND = [{ OR: porAgencia }, filtroConPrecioEnAgencia(efectiveAgenciaId)];

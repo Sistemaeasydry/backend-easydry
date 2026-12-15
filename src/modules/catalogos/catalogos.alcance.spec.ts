@@ -78,6 +78,21 @@ describe('CatalogosService.listServicios — alcance (base real)', () => {
     expect(ids).toEqual(ordenados(express)); // PULIDO es ESPECIAL: se oculta
   });
 
+  it('con especiales activados, un especial con precio se ve aunque la lista guardada de la sede no lo traiga', async () => {
+    const nuevo = await env.catalogo('NUEVO-ESP', { categoria: 'ESPECIAL' });
+    const sinPrecio = await env.catalogo('ESP-SIN-PRECIO', { categoria: 'ESPECIAL' });
+    try {
+      await env.precios(norte.id, [nuevo.id]);
+      const { ids } = await buscar({}, { namerol: 'LIDER', agenciaId: norte.id });
+      expect(ids).toContain(nuevo.id);
+      // sin precio en la sede no está disponible
+      expect(ids).not.toContain(sinPrecio.id);
+    } finally {
+      // los demás casos cuentan los servicios de la marca: no se deja nada extra
+      await env.prisma.catalogoServicio.deleteMany({ where: { id: { in: [nuevo.id, sinPrecio.id] } } });
+    }
+  });
+
   it('una sede sin servicios configurados no ve nada (nunca el catálogo global)', async () => {
     const { ids } = await buscar({}, { namerol: 'LAVADOR', agenciaId: vacia.id });
     expect(ids).toEqual([]);
