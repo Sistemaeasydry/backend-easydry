@@ -61,7 +61,7 @@ export class ServiciosEspecialesController {
     @Body() dto: CreateServicioEspecialDto,
     @CurrentUser() user: any,
   ) {
-    return this.service.create(dto, user?.id, user);
+    return this.service.createMultiple(dto, user?.id, user);
   }
 
   @Permiso('servicios.especiales.operar')

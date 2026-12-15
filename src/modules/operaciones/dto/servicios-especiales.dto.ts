@@ -182,6 +182,17 @@ export class CreateServicioEspecialDto {
   @IsInt()
   servicioCatalogoId?: number;
 
+  @ApiPropertyOptional({
+    description:
+      'Con 2 o más servicios especiales del catálogo crea una fila por servicio en la misma OT (igual que en servicios generales) y devuelve un arreglo.',
+    type: [Number],
+  })
+  @IsOptional()
+  @IsArray()
+  @Type(() => Number)
+  @IsInt({ each: true })
+  servicioCatalogoIds?: number[];
+
   @ApiProperty({
     description: 'Información del vehículo y cliente',
     example: {

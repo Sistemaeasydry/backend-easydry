@@ -576,10 +576,65 @@ export class ServiciosEspecialesService {
     });
   }
 
+  /**
+   * Registra uno o varios servicios especiales en la misma OT (una fila por servicio, como en servicios generales).
+   * Con varios, si alguno falla se quitan los que ya se habían creado para no dejar la OT a medias.
+   */
+  async createMultiple(dto: CreateServicioEspecialDto, creatorId?: string, currentUser?: any) {
+    const ids = Array.from(new Set(
+      [...(dto.servicioCatalogoIds || []), dto.servicioCatalogoId]
+        .map((id) => Number(id))
+        .filter((id) => Number.isInteger(id) && id > 0),
+    ));
+    if (ids.length <= 1) {
+      return this.create({ ...dto, servicioCatalogoId: ids[0] ?? dto.servicioCatalogoId, servicioCatalogoIds: undefined }, creatorId, currentUser);
+    }
+    if (dto.retoqueDeCodigoSE?.trim()) {
+      throw new BadRequestException('Un retoque se registra solo, sin otros servicios.');
+    }
+    const catalogos = await this.prisma.catalogoServicio.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, nombre: true, categoria: true, estado: true, esRetoque: true },
+    });
+    const faltante = ids.find((id) => !catalogos.some((c) => c.id === id));
+    if (faltante) throw new BadRequestException(`Servicio no encontrado en el catálogo: ${faltante}.`);
+    const noEspecial = catalogos.find((c) => c.categoria !== 'ESPECIAL' || c.esRetoque);
+    if (noEspecial) {
+      throw new BadRequestException(`"${noEspecial.nombre}" no es un servicio especial que se pueda sumar a la OT.`);
+    }
+    const inactivo = catalogos.find((c) => c.estado === 'Inactivo');
+    if (inactivo) throw new BadRequestException(`El servicio "${inactivo.nombre}" está inactivo y no se puede usar en una nueva OT.`);
+
+    const baseUuid = dto.clientUuid || randomUUID();
+    const creados: any[] = [];
+    try {
+      for (let i = 0; i < ids.length; i++) {
+        const catalogo = catalogos.find((c) => c.id === ids[i])!;
+        creados.push(await this.create({
+          ...dto,
+          servicioCatalogoId: ids[i],
+          servicioCatalogoIds: undefined,
+          tipoServicio: catalogo.nombre,
+          // La receta manual del formulario corresponde al primer servicio; los demás usan la del catálogo.
+          recetaInsumos: i === 0 ? dto.recetaInsumos : undefined,
+          clientUuid: i === 0 ? baseUuid : `${baseUuid}-${i + 1}`,
+        }, creatorId, currentUser));
+      }
+    } catch (error) {
+      if (creados.length) {
+        await this.prisma.servicioEspecial.deleteMany({ where: { id: { in: creados.map((c) => c.id) } } }).catch(() => undefined);
+      }
+      throw error;
+    }
+    return creados;
+  }
+
   async create(
     dto: CreateServicioEspecialDto,
     creatorId?: string,
     currentUser?: any,
+    /** `yaRealizado`: la orden viene de la sincronización de la app (el trabajo ya se hizo): no se le exige precio ni especiales habilitados en la agencia. */
+    opciones: { yaRealizado?: boolean } = {},
   ) {
     // Quien crea lo deciden sus casillas, no el nombre del rol: «para mí» y «asignarla a otro pulidor» son independientes.
     const paraMi = tienePermiso(currentUser, 'servicios.especiales.crear');
@@ -634,19 +689,46 @@ export class ServiciosEspecialesService {
     // servicios generales (lavado): el mismo número puede existir una vez en cada uno (decisión
     // de producto, ver PLAN-PERMISOS-Y-ROLES.md). Por eso aquí solo se valida contra otros
     // servicios especiales, nunca contra ServicioLavado.
-    const duplicateEspecial = retoque ? null : await this.prisma.servicioEspecial.findFirst({
+    // Como en servicios generales, una OT puede tener varios servicios (una fila por servicio) del mismo vehículo.
+    const filasOT = retoque ? [] : await this.prisma.servicioEspecial.findMany({
       where: {
-        codigoSE: { equals: rawOT, mode: 'insensitive' },
         deletedAt: null,
+        OR: [
+          { codigoSE: { equals: rawOT, mode: 'insensitive' } },
+          { ordenTrabajoOT: { equals: rawOT, mode: 'insensitive' } },
+        ],
       },
+      select: { placa: true, estado: true, servicioCatalogoId: true, tipoServicio: true },
     });
-    if (duplicateEspecial) {
-      throw new BadRequestException(
-        `La Orden de Trabajo "${rawOT}" ya se encuentra registrada en el sistema. Ingrese un número de OT único.`,
-      );
+    const normalizarPlaca = (valor?: string | null) => String(valor || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const vehiculoDeLaOT = filasOT[0];
+    if (vehiculoDeLaOT) {
+      const placaNueva = normalizarPlaca(dto.vehiculoInfo?.placa || (dto as any).placa);
+      if (normalizarPlaca(vehiculoDeLaOT.placa) !== placaNueva) {
+        throw new BadRequestException(
+          `La Orden de Trabajo "${rawOT}" ya se encuentra registrada para el vehículo ${vehiculoDeLaOT.placa}. Solo se pueden agregar servicios del mismo vehículo; para otro vehículo use un número de OT único.`,
+        );
+      }
+      if (filasOT.every((f) => f.estado === 'Completado' || f.estado === 'Cancelado')) {
+        throw new BadRequestException(
+          `La Orden de Trabajo "${rawOT}" ya está finalizada: solo se le puede agregar un retoque dentro de los 2 días siguientes.`,
+        );
+      }
     }
 
-    const codigoSE = retoque?.codigoSE ?? rawOT;
+    // Las filas adicionales de una misma OT llevan el código de la primera más «-S2», «-S3»… (el código de cada fila es único).
+    let codigoSE = retoque?.codigoSE ?? rawOT;
+    if (vehiculoDeLaOT) {
+      const usados = await this.prisma.servicioEspecial.findMany({
+        where: { codigoSE: { startsWith: `${rawOT}-S`, mode: 'insensitive' } },
+        select: { codigoSE: true },
+      });
+      const mayor = usados.reduce((max, f) => {
+        const n = Number(String(f.codigoSE).slice(rawOT.length + 2));
+        return Number.isInteger(n) && n > max ? n : max;
+      }, 1);
+      codigoSE = `${rawOT}-S${mayor + 1}`;
+    }
 
     const vInfo = dto.vehiculoInfo || {};
     const placa = (vInfo.placa || (dto as any).placa || '')
@@ -817,8 +899,21 @@ export class ServiciosEspecialesService {
       });
     }
 
+    if (filasOT.length) {
+      const repetido = filasOT.find((f) =>
+        catalogoEspecial
+          ? f.servicioCatalogoId === catalogoEspecial.id
+          : String(f.tipoServicio).trim().toLowerCase() === dto.tipoServicio.trim().toLowerCase(),
+      );
+      if (repetido && !catalogoEspecial?.esRetoque) {
+        throw new BadRequestException(
+          `El servicio "${repetido.tipoServicio}" ya está registrado en la OT "${rawOT}".`,
+        );
+      }
+    }
+
     // Disponible solo si la agencia tiene los especiales habilitados y un precio para ese servicio.
-    if (finalAgenciaId && catalogoEspecial && !catalogoEspecial.esRetoque) {
+    if (finalAgenciaId && catalogoEspecial && !catalogoEspecial.esRetoque && !opciones.yaRealizado) {
       const agenciaEsp = await this.prisma.agencia.findUnique({
         where: { id: finalAgenciaId },
         select: { tieneServiciosEspeciales: true },
@@ -857,10 +952,10 @@ export class ServiciosEspecialesService {
 
     const created = await this.prisma.servicioEspecial.create({
       data: {
-        id: rawOT,
+        id: codigoSE,
         clientUuid,
         codigoSE,
-        ordenTrabajoOT: retoque ? rawOT : codigoSE,
+        ordenTrabajoOT: rawOT,
         ticket,
         tipoServicio: dto.tipoServicio.trim(),
         servicioCatalogoId: catalogoEspecial?.id ?? null,

@@ -68,9 +68,10 @@ describe('sincronización de una OT nueva — precio congelado (base real)', () 
     await env.cerrar();
   });
 
-  it('sin precio en la agencia, la sincronización no crea la OT', async () => {
-    await expect(crearDesdeLaApp()).rejects.toThrow();
-    expect(await env.prisma.servicioLavado.count({ where: { bahiaId: bahia.id } })).toBe(0);
+  it('sin precio en la agencia, la sincronización igual registra la OT ya realizada (con el precio del catálogo): no se pierde', async () => {
+    const ot = await crearDesdeLaApp();
+    expect(Number(ot.precio)).toBe(12.5);
+    expect(await env.prisma.servicioLavado.count({ where: { bahiaId: bahia.id } })).toBe(1);
   });
 
   it('queda con el precio de la agencia cuando existe, y no cambia si ese precio cambia', async () => {

@@ -1,4 +1,3 @@
-import { asegurarPrecioEnAgencia } from '../../common/utils/disponibilidad-servicio.js';
 import {
   Injectable,
   Logger,
@@ -369,8 +368,8 @@ export class SyncService {
               bahiaObj?.agenciaId ||
               currentUser?.agenciaId ||
               currentUser?.agencia?.id;
-            // La OT registrada sin conexión cumple la misma regla que la de la web: sin precio en la agencia no hay servicio.
-            await asegurarPrecioEnAgencia(this.prisma, targetAgenciaId, catalogo);
+            // La regla «sin precio en la agencia no hay servicio» vale para registrar un servicio nuevo, no para uno que ya se hizo sin
+            // conexión: rechazarlo al sincronizar lo perdería. Se registra igual (con el precio de la agencia si lo tiene, o el del catálogo).
             const otMutacion = String(
               mut.data?.ordenTrabajoOT || mut.data?.numeroOrden || '',
             ).trim();
@@ -885,7 +884,8 @@ export class SyncService {
               where: {
                 OR: [
                   { clientUuid: mut.clientUuid },
-                  { codigoSE: mutData.codigoSE || 'none' },
+                  // Un servicio que se suma a una OT ya existente comparte el número de OT: no es un duplicado.
+                  ...(mutData.agregaServicioAOT ? [] : [{ codigoSE: mutData.codigoSE || 'none' }]),
                 ],
               },
             });
@@ -906,7 +906,7 @@ export class SyncService {
             // Lo mismo si ya se archivó (más de 12 meses): por `clientUuid` o por su código de servicio.
             const archivadoEspecial = await this.yaArchivado(
               'servicio_especial',
-              [{ columna: 'clientUuid', igual: String(mut.clientUuid) }, ...(mutData.codigoSE ? [{ columna: 'codigoSE', igual: String(mutData.codigoSE) }] : [])],
+              [{ columna: 'clientUuid', igual: String(mut.clientUuid) }, ...(mutData.codigoSE && !mutData.agregaServicioAOT ? [{ columna: 'codigoSE', igual: String(mutData.codigoSE) }] : [])],
               mut.timestamp,
             );
             if (archivadoEspecial) {
@@ -984,6 +984,7 @@ export class SyncService {
               } as any,
               userId,
               currentUser,
+              { yaRealizado: true },
             );
             await this.prisma.servicioEspecial.update({
               where: { id: created.id },
