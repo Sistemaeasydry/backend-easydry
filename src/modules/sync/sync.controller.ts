@@ -119,6 +119,7 @@ export class SyncController {
       specialOperatorId?: string;
       pauseReason?: string;
       resumeNotes?: string;
+      recibidoPor?: string;
       capturedAt?: string;
     },
     @CurrentUser() user: any,

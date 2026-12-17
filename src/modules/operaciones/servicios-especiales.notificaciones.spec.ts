@@ -126,6 +126,14 @@ describe('ServiciosEspecialesService — notificaciones (base real)', () => {
       expect(filas[0].tipo).toBe('SERVICIO_ESPECIAL_CERRADO');
     });
 
+    it('completar(): guarda quién recibió el vehículo y no lo pisa al repetir el cierre', async () => {
+      const id = await existente('En Proceso');
+      const hecho: any = await service.completar({ id, recibidoPor: '  Juan Pérez  ' } as any, actores.admin);
+      expect(hecho.recibidoPor).toBe('Juan Pérez');
+      const repetido: any = await service.completar({ id, recibidoPor: 'Otra Persona' } as any, actores.admin);
+      expect(repetido.recibidoPor).toBe('Juan Pérez');
+    });
+
     it('softDelete() con actor (anulación real): avisa el cierre como "cancelado"', async () => {
       const id = await existente('En Proceso');
       await service.softDelete(id, 'Cliente canceló', actores.admin);

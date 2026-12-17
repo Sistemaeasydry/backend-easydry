@@ -2224,6 +2224,7 @@ export class ServiciosEspecialesService {
         data.observaciones = dto.observaciones;
         data.notasOperador = dto.observaciones;
       }
+      if (dto.recibidoPor?.trim() && !item.recibidoPor) data.recibidoPor = dto.recibidoPor.trim();
       if (Object.keys(data).length === 1) return this._formatItem(item);
       const already = await this.prisma.servicioEspecial.update({
         where: { id: item.id },
@@ -2309,6 +2310,8 @@ export class ServiciosEspecialesService {
       data.observaciones = dto.observaciones;
       data.notasOperador = dto.observaciones;
     }
+    const recibidoPor = dto.recibidoPor?.trim();
+    if (recibidoPor) data.recibidoPor = recibidoPor;
 
     const updated = await this.prisma.servicioEspecial.update({
       where: { id: item.id },

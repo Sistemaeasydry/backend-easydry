@@ -1054,6 +1054,8 @@ export class SyncService {
               );
             if (mutData.observaciones)
               updateData.observaciones = mutData.observaciones;
+            if (typeof mutData.recibidoPor === 'string' && mutData.recibidoPor.trim())
+              updateData.recibidoPor = mutData.recibidoPor.trim().slice(0, 120);
 
             const updated = await this.prisma.servicioEspecial.update({
               where: { id: existing.id },
@@ -1552,6 +1554,7 @@ export class SyncService {
       specialOperatorId?: string;
       pauseReason?: string;
       resumeNotes?: string;
+      recibidoPor?: string;
       capturedAt?: string;
     },
     currentUser?: any,
@@ -1629,6 +1632,7 @@ export class SyncService {
           id: specialServiceKey,
           videoFinalUrl: body.fileUrl,
           observaciones: body.resumeNotes,
+          recibidoPor: body.recibidoPor,
         },
         currentUser,
       );

@@ -1619,6 +1619,8 @@ model ServicioEspecial {
   evidencias          Json?
   notasOperador       String?
   observaciones       String?
+  /// Persona que recibe el vehículo al finalizar el servicio (texto libre, opcional).
+  recibidoPor         String?
   calificacionCalidad Int? // 1 a 5 estrellas
   syncedAt            DateTime?
   version             Int       @default(1)

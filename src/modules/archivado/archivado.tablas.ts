@@ -469,6 +469,8 @@ export const TABLAS_OPERACION: TablaArchivable[] = [
       { nombre: 'evidencias', tipo: 'STRING', json: true },
       { nombre: 'notasOperador', tipo: 'STRING' },
       { nombre: 'observaciones', tipo: 'STRING' },
+      // Quién recibió el vehículo (opcional). Los lotes archivados antes de este campo no lo traen: el lector une por nombre y lo deja vacío.
+      { nombre: 'recibidoPor', tipo: 'STRING' },
       { nombre: 'calificacionCalidad', tipo: 'INT32' },
       { nombre: 'syncedAt', tipo: 'TIMESTAMP' },
       { nombre: 'version', tipo: 'INT32' },

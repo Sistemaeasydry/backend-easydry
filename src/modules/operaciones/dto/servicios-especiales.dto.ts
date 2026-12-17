@@ -360,6 +360,12 @@ export class CompletarServicioEspecialDto {
   @IsOptional()
   calificacionCalidad?: number;
 
+  @ApiPropertyOptional({ description: 'Nombre de la persona que recibe el vehículo al finalizar' })
+  @IsString()
+  @IsOptional()
+  @MaxLength(120)
+  recibidoPor?: string;
+
   @ApiPropertyOptional({ description: 'Observaciones finales de entrega' })
   @IsString()
   @IsOptional()

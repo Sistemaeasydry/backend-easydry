@@ -113,6 +113,9 @@ export class ConfirmarMediaDocDto {
   @ApiPropertyOptional({ description: 'Notas al reanudar (con RESUME)' })
   resumeNotes?: string;
 
+  @ApiPropertyOptional({ description: 'Persona que recibe el vehículo (con FINISH)' })
+  recibidoPor?: string;
+
   @ApiPropertyOptional({ description: 'Momento de la captura (ISO 8601)' })
   capturedAt?: string;
 }
