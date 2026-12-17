@@ -252,7 +252,8 @@ export class SolicitudesService {
       }
     }
 
-    const adjuntos = dto.tipo === 'PERMISO' ? await this.prepararAdjuntos(dto.adjuntos, yo.id, 'RESPALDO') : [];
+    const adjuntos = await this.prepararAdjuntos(dto.adjuntos, yo.id, 'RESPALDO');
+    if (!adjuntos.length) throw new BadRequestException('Adjunta al menos un archivo de respaldo (foto o documento).');
     const persona = await this.prisma.user.findUnique({ where: { id: yo.id }, select: { name: true, lastname: true } });
     const nombre = persona ? apellidosNombres(persona) : String(user.nombre ?? '');
 

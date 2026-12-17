@@ -54,13 +54,19 @@ describe('Solicitudes · crear', () => {
     const u = usuario('lav', 'LAVADOR');
     await expect(servicio.crear({ tipo: 'PRESTAMO', motivo: 'arreglo' } as never, u)).rejects.toThrow(/monto del préstamo/);
     await expect(servicio.crear({ tipo: 'PRESTAMO', monto: 300 } as never, u)).rejects.toThrow(/motivo del préstamo/);
-    await servicio.crear({ tipo: 'PRESTAMO', monto: 300, motivo: 'arreglo' } as never, u);
+    await servicio.crear({ tipo: 'PRESTAMO', monto: 300, motivo: 'arreglo', adjuntos: [{ url: 'a.jpg', nombre: 'a.jpg' }] } as never, u);
     expect(prisma.solicitudRrhh.create.mock.calls[0][0].data).toMatchObject({ tipo: 'PRESTAMO', monto: 300 });
+  });
+
+  it('toda solicitud exige al menos un adjunto', async () => {
+    const { servicio, prisma } = montar();
+    await expect(servicio.crear({ tipo: 'CERTIFICADO_LABORAL' } as never, usuario('lav', 'LAVADOR'))).rejects.toThrow(/Adjunta al menos un archivo/);
+    expect(prisma.solicitudRrhh.create).not.toHaveBeenCalled();
   });
 
   it('el certificado laboral no pide fechas, monto ni motivo', async () => {
     const { servicio, prisma } = montar();
-    await servicio.crear({ tipo: 'CERTIFICADO_LABORAL' } as never, usuario('lav', 'LAVADOR'));
+    await servicio.crear({ tipo: 'CERTIFICADO_LABORAL', adjuntos: [{ url: 'a.jpg', nombre: 'a.jpg' }] } as never, usuario('lav', 'LAVADOR'));
     const data = prisma.solicitudRrhh.create.mock.calls[0][0].data;
     expect(data.tipo).toBe('CERTIFICADO_LABORAL');
     expect(data.monto).toBeUndefined();
@@ -70,7 +76,7 @@ describe('Solicitudes · crear', () => {
   it('las vacaciones cuentan sus días y avisan a quienes gestionan', async () => {
     const { servicio, prisma, notifications } = montar();
     prisma.user.findMany.mockResolvedValue([{ id: 'th', role: { namerol: 'TALENTO_HUMANO' } }, { id: 'ad', role: { namerol: 'ADMIN' } }]);
-    await servicio.crear({ tipo: 'VACACIONES', desde: '2026-12-10', hasta: '2026-12-14' } as never, usuario('lav', 'LAVADOR'));
+    await servicio.crear({ tipo: 'VACACIONES', desde: '2026-12-10', hasta: '2026-12-14', adjuntos: [{ url: 'a.jpg', nombre: 'a.jpg' }] } as never, usuario('lav', 'LAVADOR'));
     const data = prisma.solicitudRrhh.create.mock.calls[0][0].data;
     expect(data.dias).toBe(5);
     expect(data.historial.create.accion).toBe('ENVIADA');
@@ -80,7 +86,7 @@ describe('Solicitudes · crear', () => {
   it('la solicitud de Talento Humano solo avisa a Admin y Super Admin', async () => {
     const { servicio, prisma, notifications } = montar();
     prisma.user.findMany.mockResolvedValue([{ id: 'th2', role: { namerol: 'TALENTO_HUMANO' } }, { id: 'ad', role: { namerol: 'ADMIN' } }, { id: 'sa', role: { namerol: 'SUPER_ADMIN' } }]);
-    await servicio.crear({ tipo: 'PAGO_VACACIONES', dias: 5 } as never, usuario('th', 'TALENTO_HUMANO', true));
+    await servicio.crear({ tipo: 'PAGO_VACACIONES', dias: 5, adjuntos: [{ url: 'a.jpg', nombre: 'a.jpg' }] } as never, usuario('th', 'TALENTO_HUMANO', true));
     expect(notifications.notificarUsuarios.mock.calls[0][0]).toEqual(['ad', 'sa']);
   });
 
