@@ -730,6 +730,19 @@ export class ServiciosEspecialesService {
       codigoSE = `${rawOT}-S${mayor + 1}`;
     }
 
+    // El código es único aunque la orden esté anulada: sin esta comprobación, reusar el número de una OT anulada daba un error 500.
+    const codigoOcupado = await this.prisma.servicioEspecial.findFirst({
+      where: { codigoSE: { equals: codigoSE, mode: 'insensitive' } },
+      select: { deletedAt: true },
+    });
+    if (codigoOcupado) {
+      throw new BadRequestException(
+        codigoOcupado.deletedAt
+          ? `El número de OT "${rawOT}" ya se usó en una orden anulada y no se puede reutilizar. Ingrese otro número de OT.`
+          : `El número de OT "${rawOT}" ya está registrado.`,
+      );
+    }
+
     const vInfo = dto.vehiculoInfo || {};
     const placa = (vInfo.placa || (dto as any).placa || '')
       .toUpperCase()
