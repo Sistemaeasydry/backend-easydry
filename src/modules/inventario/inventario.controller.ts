@@ -272,6 +272,16 @@ export class InventarioController {
     return this.inventarioService.obtenerStockBodegasResumen(dto, user?.id);
   }
 
+  @Permiso('inventario.ver')
+  @Post('stock/mio')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Mi stock: el kit del pulidor (fijo o móvil) o el stock de la agencia de quien trabaja en ella (líder, auxiliar, backup)',
+  })
+  async miStock(@CurrentUser() user: any) {
+    return this.inventarioService.obtenerMiStock(user);
+  }
+
   @Permiso('inventario.kits.ver')
   @Post('stock/pulidores-resumen')
   @HttpCode(HttpStatus.OK)

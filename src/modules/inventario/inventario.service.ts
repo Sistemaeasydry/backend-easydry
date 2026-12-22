@@ -2182,6 +2182,50 @@ export class InventarioService {
   }
 
   /**
+   * «Mi stock»: lo que cada quien puede ver de lo suyo. El pulidor (fijo o móvil), el stock de su propio kit; quien trabaja en una
+   * agencia (líder, auxiliar, backup), el stock de esa agencia. Siempre sale de la sesión: nada del cliente amplía el alcance.
+   */
+  async obtenerMiStock(user: any) {
+    const userId = String(user?.id ?? '');
+    const resumir = (insumos: any[]) => ({
+      total: insumos.length,
+      enAlerta: insumos.filter((i) => i.estado !== 'Óptimo').length,
+      sinStock: insumos.filter((i) => i.estado === 'Sin Stock').length,
+    });
+    const gravedad: Record<string, number> = { 'Sin Stock': 0, 'Crítico': 1, Bajo: 2, 'Óptimo': 3 };
+    const ordenar = (insumos: any[]) =>
+      [...insumos].sort((a, b) => (gravedad[a.estado] ?? 9) - (gravedad[b.estado] ?? 9) || String(a.nombre).localeCompare(String(b.nombre)));
+
+    if (tieneFuncion(user, FUNCION.PULIDOR)) {
+      const r = await this.calcularStockPulidores({ pulidorId: userId }, userId);
+      const kit = r.pulidoresData.find((p) => p.id === userId);
+      const insumos = ordenar(kit?.insumos ?? []);
+      return {
+        tipo: 'KIT' as const,
+        titulo: 'Mi kit',
+        subtitulo: kit?.tipoLabel ?? 'Pulidor',
+        resumen: resumir(insumos),
+        insumos,
+      };
+    }
+
+    const alcance = resolverAlcance(user);
+    if (alcance.tipo !== 'AGENCIA') {
+      return { tipo: 'SIN_UBICACION' as const, titulo: 'Mi stock', subtitulo: 'Tu usuario no tiene una agencia asignada.', resumen: resumir([]), insumos: [] as any[] };
+    }
+    const r = await this.calcularStockAgencias({ agenciaId: alcance.agenciaId }, userId);
+    const ficha = r.agenciasData.find((a) => String(a.agencia.id) === String(alcance.agenciaId));
+    const insumos = ordenar(ficha?.insumos ?? []);
+    return {
+      tipo: 'AGENCIA' as const,
+      titulo: 'Stock de mi agencia',
+      subtitulo: ficha?.agencia?.nombre ?? '',
+      resumen: resumir(insumos),
+      insumos,
+    };
+  }
+
+  /**
    * Resumen de stock por kit de pulidor. Mismo esquema que `obtenerStockAgenciasResumen`: sin page/pageSize la respuesta de
    * siempre (hasta 100 kits con todos sus insumos); con page/pageSize, fichas paginadas o, con `pulidorId`, una página de
    * los insumos de ese kit. Ver StockResumenPulidoresDto.
