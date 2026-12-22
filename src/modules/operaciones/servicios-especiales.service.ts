@@ -507,35 +507,51 @@ export class ServiciosEspecialesService {
   }
 
   async findOneRaw(id: string) {
-    const item = await this.prisma.servicioEspecial.findFirst({
-      where: {
-        OR: [
-          { id },
-          { clientUuid: id },
-          { codigoSE: { equals: id, mode: 'insensitive' } },
-          { ordenTrabajoOT: { equals: id, mode: 'insensitive' } },
-        ],
-      },
-      include: {
-        agencia: true,
-        operador: {
-          select: {
-            id: true,
-            name: true,
-            lastname: true,
-            email: true,
-            regionId: true,
-          },
+    const incluir = {
+      agencia: true,
+      operador: {
+        select: {
+          id: true,
+          name: true,
+          lastname: true,
+          email: true,
+          regionId: true,
         },
-        operadoresAsignados: {
-          orderBy: { orden: 'asc' },
-          include: {
-            operador: { select: { id: true, name: true, lastname: true } },
-          },
-        },
-        region: true,
       },
+      operadoresAsignados: {
+        orderBy: { orden: 'asc' as const },
+        include: {
+          operador: { select: { id: true, name: true, lastname: true } },
+        },
+      },
+      region: true,
+    };
+    // 1) Identificador interno (id o clientUuid): único, sin ambigüedad.
+    let item = await this.prisma.servicioEspecial.findFirst({
+      where: { OR: [{ id }, { clientUuid: id }] },
+      include: incluir,
     });
+    // 2) Código o número de OT: una OT puede tener varias filas (y anuladas con el mismo número), así que no se
+    //    toma «la primera». Si hay una sola viva se usa; si hay varias, se pide el identificador interno.
+    if (!item) {
+      const candidatos = await this.prisma.servicioEspecial.findMany({
+        where: {
+          OR: [
+            { codigoSE: { equals: id, mode: 'insensitive' } },
+            { ordenTrabajoOT: { equals: id, mode: 'insensitive' } },
+          ],
+        },
+        include: incluir,
+        orderBy: { createdAt: 'asc' },
+      });
+      const vivos = candidatos.filter((c) => !c.deletedAt);
+      if (vivos.length > 1) {
+        throw new BadRequestException(
+          `El número de OT "${id}" tiene ${vivos.length} servicios. Indica cuál usando su identificador interno.`,
+        );
+      }
+      item = vivos[0] ?? candidatos[0] ?? null;
+    }
 
     if (!item) {
       throw new NotFoundException(`Servicio especial ${id} no encontrado`);
@@ -1663,6 +1679,13 @@ export class ServiciosEspecialesService {
                   stockReportado: have,
                 },
               });
+              await this.notifications?.notificarAlertaStock({
+                insumoNombre: String(it.productoNombre || it.insumoNombre || it.nombre || 'Insumo'),
+                nivel: nivelAlerta,
+                agenciaId: agenciaId || undefined,
+                pulidorId: operadorId,
+                entidadId: insumoId,
+              });
             }
           }
         }
@@ -2539,7 +2562,7 @@ export class ServiciosEspecialesService {
         const alertaExistente = await this.prisma.alertaStock.findFirst({
           where: {
             insumoId: alerta.insumoId,
-            usuarioEmisorId: operadorId,
+            pulidorId: operadorId,
             estado: { in: ['PENDIENTE', 'EN_PROCESO'] },
           },
         });
@@ -2555,10 +2578,18 @@ export class ServiciosEspecialesService {
             insumoId: alerta.insumoId,
             nivel,
             agenciaId: item.agenciaId || null,
+            pulidorId: operadorId,
             usuarioEmisorId: operadorId,
             mensaje: `Stock bajo en kit del pulidor al finalizar servicio ${referencia}. Insumo: ${alerta.nombre}. Stock actual: ${alerta.nuevaCant.toFixed(2)}`,
             stockReportado: alerta.nuevaCant,
           },
+        });
+        await this.notifications?.notificarAlertaStock({
+          insumoNombre: alerta.nombre,
+          nivel,
+          agenciaId: item.agenciaId || undefined,
+          pulidorId: operadorId,
+          entidadId: alerta.insumoId,
         });
       } catch {
         // Alerta no bloqueante

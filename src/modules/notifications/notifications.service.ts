@@ -235,49 +235,66 @@ export class NotificationsService {
   }
 
   /**
-   * Avisa de un stock crítico solo a quien corresponde a esa agencia: bodega nacional, bodega de su región
-   * y líder de la agencia. Antes se avisaba a roles globales sin alcance (toda la red recibía todo).
+   * Avisa de un stock bajo, agotado o crítico solo a quien corresponde: bodega nacional, bodega de la región y líder de la agencia.
+   * Si es el kit de un pulidor (`pulidorId`), también al propio pulidor y, si es fijo, al líder de su agencia.
    */
   async notificarAlertaStock(params: {
     insumoNombre: string;
     nivel: string;
     agenciaId?: string;
+    pulidorId?: string;
     entidadId?: string;
   }) {
-    let regionId: string | null = null;
-    if (params.agenciaId) {
-      const agencia = await this.prisma.agencia.findUnique({
-        where: { id: params.agenciaId },
-        select: { regionId: true },
+    try {
+      let regionId: string | null = null;
+      let agenciaId = params.agenciaId ?? null;
+      let pulidorNombre = '';
+      if (params.pulidorId) {
+        const p = await this.prisma.user.findUnique({
+          where: { id: params.pulidorId },
+          select: { name: true, lastname: true, regionId: true, agenciaId: true, agencia: { select: { regionId: true } } },
+        });
+        regionId = p?.regionId ?? p?.agencia?.regionId ?? null;
+        agenciaId = agenciaId ?? p?.agenciaId ?? null;
+        pulidorNombre = [p?.lastname, p?.name].filter(Boolean).join(' ');
+      }
+      if (agenciaId && !regionId) {
+        const agencia = await this.prisma.agencia.findUnique({ where: { id: agenciaId }, select: { regionId: true } });
+        regionId = agencia?.regionId ?? null;
+      }
+
+      const alcance: any[] = [{ role: rolConFuncion(FUNCION.COORD_BODEGA, FUNCION.ADMINISTRADOR) }];
+      if (regionId) alcance.push({ regionId });
+      if (agenciaId) alcance.push({ agenciaId }, { agenciasIds: { has: agenciaId } });
+      if (params.pulidorId) alcance.push({ id: params.pulidorId });
+
+      const destinatarios = await this.prisma.user.findMany({
+        where: {
+          estado: 1,
+          OR: [
+            ...(params.pulidorId ? [{ id: params.pulidorId }] : []),
+            {
+              role: rolConFuncion(FUNCION.COORD_BODEGA, FUNCION.ASISTENTE_BODEGA, FUNCION.LIDER_AGENCIA, FUNCION.ADMINISTRADOR),
+              OR: alcance,
+            },
+          ],
+        },
+        select: { id: true },
       });
-      regionId = agencia?.regionId ?? null;
+
+      const nivel = String(params.nivel).toUpperCase();
+      const etiqueta = nivel === 'AGOTADO' ? 'Insumo agotado' : nivel === 'CRITICO' ? 'Stock crítico' : 'Stock bajo';
+      const donde = params.pulidorId ? ` en el kit de ${pulidorNombre || 'un pulidor'}` : '';
+      await this.notificarUsuarios(
+        destinatarios.map((u) => u.id),
+        `${etiqueta}: ${params.insumoNombre}`,
+        `El insumo ha alcanzado el nivel de alerta (${nivel.toLowerCase()})${donde}.`,
+        { type: 'ALERTA_STOCK' },
+        { tipo: 'STOCK_CRITICO', entidadTipo: 'INSUMO', entidadId: params.entidadId },
+      );
+    } catch (err: any) {
+      this.logger.warn(`No se pudo avisar el stock bajo: ${err?.message || err}`);
     }
-
-    const destinatarios = await this.prisma.user.findMany({
-      where: {
-        estado: 1,
-        role: rolConFuncion(FUNCION.COORD_BODEGA, FUNCION.ASISTENTE_BODEGA, FUNCION.LIDER_AGENCIA, FUNCION.ADMINISTRADOR),
-        ...(params.agenciaId
-          ? {
-              OR: [
-                { role: rolConFuncion(FUNCION.COORD_BODEGA, FUNCION.ADMINISTRADOR) },
-                ...(regionId ? [{ regionId }] : []),
-                { agenciaId: params.agenciaId },
-                { agenciasIds: { has: params.agenciaId } },
-              ],
-            }
-          : {}),
-      },
-      select: { id: true },
-    });
-
-    await this.notificarUsuarios(
-      destinatarios.map((u) => u.id),
-      `Stock Crítico: ${params.insumoNombre}`,
-      `El insumo ha alcanzado el nivel de alerta: ${params.nivel}`,
-      { type: 'ALERTA_STOCK' },
-      { tipo: 'STOCK_CRITICO', entidadTipo: 'INSUMO', entidadId: params.entidadId },
-    );
   }
 
   // ==============================================================

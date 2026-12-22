@@ -1606,14 +1606,12 @@ export class OperacionesService {
               },
             });
 
-            if (nivel === 'CRITICO' || nivel === 'AGOTADO') {
-              await this.notifications?.notificarAlertaStock({
-                insumoNombre: receta.insumo?.nombre || 'Insumo Químico',
-                nivel,
-                agenciaId,
-                entidadId: receta.insumoId,
-              });
-            }
+            await this.notifications?.notificarAlertaStock({
+              insumoNombre: receta.insumo?.nombre || 'Insumo Químico',
+              nivel,
+              agenciaId,
+              entidadId: receta.insumoId,
+            });
           }
         }
       }

@@ -825,13 +825,12 @@ export class InventarioService {
         include: { role: true, region: true, bodega: { include: { region: true } } },
       });
     }
-    const agenciaDelUsuario = usuario?.agenciaId || agenciaIdUsuario;
     // Qué stock ve cada quien lo decide el ámbito de su rol (país, región, agencia o propio), no el nombre del rol.
-    // Un pulidor móvil (sin agencia) solo ve su kit.
-    const esPulidorMovil = tieneFuncion(usuario, FUNCION.PULIDOR) && !agenciaDelUsuario;
+    // Un pulidor (fijo o móvil) solo ve su propio kit, nunca el de la agencia ni el de otros.
+    const esPulidor = tieneFuncion(usuario, FUNCION.PULIDOR);
     const alcance = resolverAlcance(usuario);
 
-    if (esPulidorMovil || alcance.tipo === 'PROPIO') {
+    if (esPulidor || alcance.tipo === 'PROPIO') {
       where.pulidorId = usuarioId;
     } else if (alcance.tipo === 'GLOBAL') {
       if (dto.sucursalId) where.agenciaId = dto.sucursalId;
@@ -856,11 +855,7 @@ export class InventarioService {
         where.agenciaId = { in: agenciasRegionIds };
       }
     } else if (alcance.tipo === 'AGENCIA') {
-      if (tieneFuncion(usuario, FUNCION.PULIDOR)) {
-        where.OR = [{ agenciaId: alcance.agenciaId }, { pulidorId: usuarioId }];
-      } else {
-        where.agenciaId = alcance.agenciaId;
-      }
+      where.agenciaId = alcance.agenciaId;
     } else {
       where.id = '__SIN_ACCESO__'; // sin ámbito, región ni agencia: no ve stock
     }
@@ -1329,7 +1324,10 @@ export class InventarioService {
       });
       if (usuario) {
         const alc = resolverAlcance(usuario);
-        if (alc.tipo === 'REGION') {
+        if (tieneFuncion(usuario, FUNCION.PULIDOR)) {
+          // El pulidor solo ve su kit (resumen de pulidores), no el stock de ninguna agencia.
+          whereAgencia.id = { in: [] };
+        } else if (alc.tipo === 'REGION') {
           whereAgencia.regionId = alc.regionId;
         } else if (tieneFuncion(usuario, FUNCION.LIDER_AGENCIA) && usuario.agencia?.regionId) {
           // El líder puede consultar agencias de su región para seleccionar destinos de despacho, pero sin ver su stock ni sus alertas.
@@ -4744,7 +4742,7 @@ export class InventarioService {
       agenciaId = await this.agenciaEnAlcance(user, (dto as any).agenciaId || dto.sucursalId);
     }
 
-    return this.prisma.alertaStock.create({
+    const creada = await this.prisma.alertaStock.create({
       data: {
         insumoId: dto.insumoId,
         nivel: dto.nivel,
@@ -4761,6 +4759,14 @@ export class InventarioService {
         usuarioEmisor: { select: { name: true, lastname: true } },
       },
     });
+    void this.notifications?.notificarAlertaStock({
+      insumoNombre: insumo.nombre,
+      nivel: String(dto.nivel),
+      agenciaId,
+      pulidorId,
+      entidadId: insumo.id,
+    });
+    return creada;
   }
 
   /** Última vez que se sincronizaron las necesidades sin stock (memoria del proceso; evita repetir un trabajo pesado). */
@@ -4818,7 +4824,9 @@ export class InventarioService {
         break;
       }
       case 'AGENCIA':
-        where.agenciaId = alcance.agenciaId;
+        // El pulidor (fijo o móvil) solo ve las alertas de su propio kit.
+        if (tieneFuncion(usuario, FUNCION.PULIDOR)) where.pulidorId = usuario?.id;
+        else where.agenciaId = alcance.agenciaId;
         break;
       case 'PROPIO':
         // Solo lo suyo: las alertas de su propio kit.
@@ -4944,13 +4952,18 @@ export class InventarioService {
   //  RESUMEN EJECUTIVO DE STOCK (dashboard)
   // ============================================================
 
-  async resumenStock(agenciaId?: string, pulidorId?: string) {
+  async resumenStock(agenciaId?: string, pulidorId?: string, soloKit = false) {
     const whereBodega: any = { tipoUbicacion: 'BODEGA_CENTRAL' };
     const whereAgencia: any = { tipoUbicacion: 'AGENCIA' };
     const wherePulidor: any = { tipoUbicacion: { in: ['PULIDOR_MOVIL', 'PULIDOR_FIJO'] } };
 
     if (agenciaId) whereAgencia.agenciaId = agenciaId;
     if (pulidorId) wherePulidor.pulidorId = pulidorId;
+    if (soloKit) {
+      // Pulidor: nada de bodega ni de agencias, solo su kit.
+      whereBodega.id = '__SIN_ACCESO__';
+      whereAgencia.id = '__SIN_ACCESO__';
+    }
 
     const [totalInsumos, stocksBodega, stocksAgencia, stocksPulidor, alertasPendientes] = await Promise.all([
       this.prisma.insumo.count({ where: { estado: 1 } }),
@@ -4972,7 +4985,7 @@ export class InventarioService {
           pulidor: { select: { name: true, lastname: true } },
         },
       }),
-      this.prisma.alertaStock.count({ where: { estado: 'PENDIENTE' } }),
+      this.prisma.alertaStock.count({ where: { estado: 'PENDIENTE', ...(soloKit ? { pulidorId } : {}) } }),
     ]);
 
     const bajoMinimoBodega = stocksBodega.filter(

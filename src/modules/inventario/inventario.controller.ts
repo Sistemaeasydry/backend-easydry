@@ -9,6 +9,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import { CreateEnvaseDto, UpdateEnvaseDto, ListEnvasesDto, DetailEnvaseDto } from './dto/envases.dto.js';
 import { ListUnidadesDto, CreateUnidadDto, UpdateUnidadDto } from './dto/unidades.dto.js';
 import { CreateInsumoDto, UpdateInsumoDto, ListInsumosDto, DetailInsumoDto, InsumosOpcionesDto } from './dto/insumos.dto.js';
+import { FUNCION, tieneFuncion } from '../../common/permisos/funciones.js';
 import { ListStockDto, AjusteStockDto, ReajusteStockDto } from './dto/stock.dto.js';
 import { RegistrarCompraDto, CrearDespachoDto, ConfirmarRecepcionDto, RechazarDespachoDto, DecidirEnvioPendienteDto, CancelarEnvioPendienteDto, ListMovimientosDto, ListDespachosDto } from './dto/movimientos.dto.js';
 import { ListKardexDto } from './dto/kardex.dto.js';
@@ -190,6 +191,8 @@ export class InventarioController {
   @ApiOperation({ summary: 'Dashboard rápido: totales de stock, bajo mínimo y alertas pendientes' })
   @ApiBody({ required: false, schema: { type: 'object', properties: { agenciaId: { type: 'string', description: 'Agencia (alias: sucursalId)' }, sucursalId: { type: 'string', description: 'Alias de agenciaId' }, pulidorId: { type: 'string', description: 'Ver el stock en custodia de este pulidor' } } } })
   async resumenStock(@Body() body: { agenciaId?: string; sucursalId?: string; pulidorId?: string }, @CurrentUser() user: any) {
+    // El pulidor solo ve el resumen de su propio kit, nunca el de su agencia.
+    if (tieneFuncion(user, FUNCION.PULIDOR)) return this.inventarioService.resumenStock(undefined, String(user.id), true);
     const agenciaId = await this.inventarioService.agenciaEnAlcance(user, body.agenciaId || body.sucursalId);
     const pulidorId = body.pulidorId ? await this.inventarioService.pulidorEnAlcance(user, body.pulidorId) : undefined;
     return this.inventarioService.resumenStock(agenciaId, pulidorId);
