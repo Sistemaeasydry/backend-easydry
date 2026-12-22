@@ -71,6 +71,9 @@ export class UploadTicketDocDto {
   @ApiPropertyOptional({ description: 'Informe o auditoría al que pertenece; si aún no existe se guarda como «borrador»' })
   auditoriaId?: string;
 
+  @ApiPropertyOptional({ description: 'Reto al que pertenece la imagen o el video; si aún no existe se guarda como «borrador»' })
+  retoId?: string;
+
   @ApiPropertyOptional({ description: 'Nombre del archivo original' })
   fileName?: string;
 

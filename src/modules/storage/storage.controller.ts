@@ -58,6 +58,8 @@ const CLAVE_RRHH = /^(?:thumbs\/|view\/)?rrhh\//i;
 /** Tipos de archivo de RRHH: la carpeta lleva el id de quien sube, que sale de la sesión y no del cliente. */
 const TIPOS_RRHH = ['FOTO_TIMBRADA', 'FOTO_TAREA', 'VIDEO_TAREA', 'DOCUMENTO_TAREA', 'FOTO_DOTACION'];
 const esSubidaRrhh = (dto: GenerateUploadTicketDto) => dto.category === 'RRHH' || TIPOS_RRHH.includes(String(dto.type || '').toUpperCase());
+/** Imagen o video de un reto: `retos/<id>/…`. La ve quien puede ver retos. */
+const CLAVE_RETO = /^(?:thumbs\/|view\/)?retos\//i;
 const CLAVE_MAQUINARIA =/^(thumbs\/|view\/)?(agencias\/)?maquinaria\//i;
 
 @ApiTags('Almacenamiento S3')
@@ -99,14 +101,14 @@ export class StorageController {
   @Post('upload')
   @HttpCode(HttpStatus.OK)
   @UseInterceptors(
-    FileInterceptor('file', { limits: { fileSize: 20 * 1024 * 1024 } }),
+    FileInterceptor('file'),
   )
   @ApiBearerAuth()
   @ApiOperation({
     summary:
       'Sube un archivo a S3 a través del backend (evita CORS del navegador)',
     description:
-      'Petición multipart/form-data: el archivo va en el campo `file` (máx. 20 MB) y el resto de campos del ticket van como campos de formulario. Este endpoint no admite cuerpo cifrado.',
+      'Petición multipart/form-data: el archivo va en el campo `file` (sin límite de peso) y el resto de campos del ticket van como campos de formulario. Este endpoint no admite cuerpo cifrado.',
   })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -114,7 +116,7 @@ export class StorageController {
       type: 'object',
       required: ['file', 'type'],
       properties: {
-        file: { type: 'string', format: 'binary', description: 'Archivo de evidencia (máx. 20 MB)' },
+        file: { type: 'string', format: 'binary', description: 'Archivo de evidencia (sin límite de peso)' },
         type: { type: 'string', description: 'Tipo de evidencia (ver /storage/ticket)' },
         category: { type: 'string' },
         clientUuid: { type: 'string' },
@@ -213,6 +215,10 @@ export class StorageController {
         if (agencia && !(await this.storageService.agenciaSegmentoEnAlcance(user, agencia[1]))) {
           throw new ForbiddenException('Esta evidencia pertenece a una agencia fuera de tu alcance.');
         }
+      }
+    } else if (CLAVE_RETO.test(key)) {
+      if (!tieneAlgunPermiso(user, ['retos.ver', 'retos.crear', 'retos.editar'])) {
+        throw new ForbiddenException('No tienes permiso para ver los retos.');
       }
     } else if (CLAVE_RRHH.test(key)) {
       if (!(await this.storageService.puedeVerClaveRrhh(user, key))) {

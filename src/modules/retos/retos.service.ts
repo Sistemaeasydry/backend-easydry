@@ -192,6 +192,7 @@ export class RetosService {
         titulo: dto.titulo.trim(),
         descripcion: dto.descripcion?.trim() || null,
         premio: dto.premio?.trim() || null,
+        ...this.multimedia(dto.multimediaUrl, dto.multimediaTipo),
         fechaInicio: inicio,
         fechaFin: fin,
         regiones,
@@ -528,6 +529,17 @@ export class RetosService {
     }
   }
 
+  /** Una sola imagen o video por reto, siempre de la carpeta `retos/` del almacenamiento (nunca una dirección externa). Vacío = sin archivo. */
+  private multimedia(url?: string, tipo?: string): { multimediaUrl: string | null; multimediaTipo: string | null } {
+    const limpia = String(url ?? '').trim();
+    if (!limpia) return { multimediaUrl: null, multimediaTipo: null };
+    if (!/(^|\/)retos\/[^/]+\/(imagenes|videos)\//i.test(limpia) || limpia.includes('..')) {
+      throw new BadRequestException('El archivo del reto no es válido: súbelo desde el formulario del reto.');
+    }
+    if (tipo !== 'IMAGEN' && tipo !== 'VIDEO') throw new BadRequestException('Indica si el archivo del reto es una imagen o un video.');
+    return { multimediaUrl: limpia, multimediaTipo: tipo };
+  }
+
   /** Corrige título, descripción, premio y vigencia de un reto que sigue activo. Quien lo edita: su creador o alcance nacional. */
   async actualizar(dto: UpdateRetoDto, user: any) {
     const existing = await this.prisma.reto.findUnique({ where: { id: dto.id } });
@@ -545,6 +557,7 @@ export class RetosService {
     }
     if (dto.descripcion !== undefined) data['descripcion'] = dto.descripcion.trim() || null;
     if (dto.premio !== undefined) data['premio'] = dto.premio.trim() || null;
+    if (dto.multimediaUrl !== undefined) Object.assign(data, this.multimedia(dto.multimediaUrl, dto.multimediaTipo));
 
     const inicio = dto.fechaInicio ? new Date(dto.fechaInicio) : existing.fechaInicio;
     const fin = dto.fechaFin ? new Date(dto.fechaFin) : existing.fechaFin;

@@ -57,7 +57,8 @@ export type StorageCategory =
   | 'INVENTARIO_ENVIOS'
   | 'AUDITORIAS'
   | 'RRHH'
-  | 'PERFIL_USUARIO';
+  | 'PERFIL_USUARIO'
+  | 'RETOS';
 
 export type MediaEvidenceType =
   | 'FOTO_INGRESO'
@@ -87,7 +88,9 @@ export type MediaEvidenceType =
   | 'VIDEO_TAREA'
   | 'DOCUMENTO_TAREA'
   | 'FOTO_DOTACION'
-  | 'FOTO_PERFIL';
+  | 'FOTO_PERFIL'
+  | 'IMAGEN_RETO'
+  | 'VIDEO_RETO';
 
 export interface GenerateUploadTicketDto {
   clientUuid?: string;
@@ -109,6 +112,8 @@ export interface GenerateUploadTicketDto {
   /** Evidencias de auditorías: el módulo ('informes' o '5s') y el informe o auditoría al que pertenecen (si aún no existe, se guarda como «borrador»). */
   auditoriaTipo?: 'informes' | '5s';
   auditoriaId?: string;
+  /** Retos: el reto al que pertenece la imagen o el video (si aún no existe, se guarda como «borrador»). */
+  retoId?: string;
   category?: StorageCategory;
   type: MediaEvidenceType;
   fileName?: string;
@@ -156,6 +161,8 @@ const ALLOWED_TYPES = new Set<MediaEvidenceType>([
   'DOCUMENTO_TAREA',
   'FOTO_DOTACION',
   'FOTO_PERFIL',
+  'IMAGEN_RETO',
+  'VIDEO_RETO',
 ]);
 
 @Injectable()
@@ -399,6 +406,26 @@ export class StorageService implements OnModuleInit {
           ? 'jpg'
           : requestedExtension
         : 'jpg';
+    const esReto = type === 'IMAGEN_RETO' || type === 'VIDEO_RETO';
+    // Los retos aceptan cualquier formato de imagen o de video: se conserva la extensión original si es de un formato conocido.
+    const MIME_IMAGEN_RETO: Record<string, string> = {
+      jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp',
+      heic: 'image/heic', heif: 'image/heif', avif: 'image/avif', tif: 'image/tiff', tiff: 'image/tiff', svg: 'image/svg+xml',
+    };
+    const MIME_VIDEO_RETO: Record<string, string> = {
+      mp4: 'video/mp4', mov: 'video/quicktime', m4v: 'video/x-m4v', webm: 'video/webm', avi: 'video/x-msvideo',
+      mkv: 'video/x-matroska', '3gp': 'video/3gpp', mpg: 'video/mpeg', mpeg: 'video/mpeg', wmv: 'video/x-ms-wmv',
+    };
+    if (esReto) {
+      const tabla = isVideo ? MIME_VIDEO_RETO : MIME_IMAGEN_RETO;
+      const extReto = requestedExtension && tabla[requestedExtension] ? requestedExtension : isVideo ? 'mp4' : 'jpg';
+      const filenameReto = `${timestamp}_${type.toLowerCase()}_${uuid}.${extReto}`;
+      const referencia = this.safeSegment(dto.retoId, 'borrador');
+      return {
+        key: `retos/${referencia}/${isVideo ? 'videos' : 'imagenes'}/${filenameReto}`,
+        contentType: tabla[extReto],
+      };
+    }
     const ext = isVideo ? videoExtension : isDocument ? 'pdf' : imageExt;
     const contentType = isVideo
       ? videoExtension === 'mov'
@@ -1285,6 +1312,7 @@ export class StorageService implements OnModuleInit {
   private defaultCategory(type: MediaEvidenceType): StorageCategory {
     if (type === 'FOTO_PERFIL') return 'PERFIL_USUARIO';
     if (type === 'FOTO_ENVIO') return 'INVENTARIO_ENVIOS';
+    if (type === 'IMAGEN_RETO' || type === 'VIDEO_RETO') return 'RETOS';
     if (type === 'FOTO_AUDITORIA') return 'AUDITORIAS';
     if (type === 'FOTO_TIMBRADA' || type === 'FOTO_TAREA' || type === 'VIDEO_TAREA' || type === 'DOCUMENTO_TAREA' || type === 'FOTO_DOTACION') return 'RRHH';
     if (
@@ -1316,6 +1344,7 @@ export class StorageService implements OnModuleInit {
     if (category === 'PERFIL_USUARIO' && type === 'FOTO_PERFIL') return;
     if (category === 'INVENTARIO_ENVIOS' && type === 'FOTO_ENVIO') return;
     if (category === 'AUDITORIAS' && type === 'FOTO_AUDITORIA') return;
+    if (category === 'RETOS' && (type === 'IMAGEN_RETO' || type === 'VIDEO_RETO')) return;
     if (category === 'RRHH' && (type === 'FOTO_TIMBRADA' || type === 'FOTO_TAREA' || type === 'VIDEO_TAREA' || type === 'DOCUMENTO_TAREA' || type === 'FOTO_DOTACION')) return;
     if (
       category === 'CATALOGO_INSUMOS' &&

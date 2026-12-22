@@ -8,7 +8,7 @@ export type EvidenceKind = 'IMAGEN' | 'VIDEO' | 'DOCUMENTO';
 /** Reglas de evidencia de maquinaria (incidencias y mantenimientos). */
 export const EVIDENCE_RULES = {
   IMAGEN: { maxBytes: 10 * 1024 * 1024 },
-  VIDEO: { maxBytes: 100 * 1024 * 1024, minSeconds: 13, maxSeconds: 30 },
+  VIDEO: { maxBytes: Number.POSITIVE_INFINITY, minSeconds: 13, maxSeconds: 30 },
   DOCUMENTO: { maxBytes: 10 * 1024 * 1024 },
   /** Tolerancia por redondeo del contenedor (p. ej. 12.98 s grabados como "13 s"). */
   durationToleranceSeconds: 0.5,

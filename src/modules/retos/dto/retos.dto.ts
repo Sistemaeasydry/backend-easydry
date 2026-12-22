@@ -79,6 +79,17 @@ export class UpdateRetoDto {
   @MaxLength(300)
   premio?: string;
 
+  @ApiPropertyOptional({ description: 'Imagen o video del reto (URL o clave en S3 bajo retos/). Vacío = quitarlo.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(800)
+  multimediaUrl?: string;
+
+  @ApiPropertyOptional({ enum: ['IMAGEN', 'VIDEO'], description: 'Tipo del archivo adjunto' })
+  @IsOptional()
+  @IsIn(['IMAGEN', 'VIDEO'])
+  multimediaTipo?: 'IMAGEN' | 'VIDEO';
+
   @ApiPropertyOptional({ description: 'Fecha de inicio (ISO 8601)', example: '2026-11-01' })
   @IsOptional()
   @IsDateString()
@@ -108,6 +119,17 @@ export class CreateRetoDto {
   @IsString()
   @MaxLength(300)
   premio?: string;
+
+  @ApiPropertyOptional({ description: 'Imagen o video del reto (URL o clave en S3 bajo retos/). Vacío = quitarlo.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(800)
+  multimediaUrl?: string;
+
+  @ApiPropertyOptional({ enum: ['IMAGEN', 'VIDEO'], description: 'Tipo del archivo adjunto' })
+  @IsOptional()
+  @IsIn(['IMAGEN', 'VIDEO'])
+  multimediaTipo?: 'IMAGEN' | 'VIDEO';
 
   @ApiProperty({ description: 'Fecha de inicio (ISO 8601)', example: '2026-11-01' })
   @IsDateString()

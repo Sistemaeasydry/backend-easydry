@@ -1664,6 +1664,9 @@ model Reto {
   titulo              String
   descripcion         String?
   premio              String?
+  /// Una sola imagen o video que acompaña al reto (clave/URL en S3 bajo retos/) y su tipo: IMAGEN o VIDEO
+  multimediaUrl       String?
+  multimediaTipo      String?
   fechaInicio         DateTime          @db.Date
   fechaFin            DateTime          @db.Date
   regiones            String[]          @default([])

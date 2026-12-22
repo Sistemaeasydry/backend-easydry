@@ -21,6 +21,14 @@ export function exigirPermisoSubida(user: any, dto: Pick<GenerateUploadTicketDto
     return;
   }
 
+  // Retos: quien los crea o los edita.
+  if (dto.type === 'IMAGEN_RETO' || dto.type === 'VIDEO_RETO' || dto.category === 'RETOS') {
+    if (!tieneAlgunPermiso(user, ['retos.crear', 'retos.editar'])) {
+      throw new ForbiddenException('Tu rol no puede subir archivos a los retos.');
+    }
+    return;
+  }
+
   // RRHH: la foto de la timbrada la sube quien puede timbrar; los adjuntos de una tarea, quien la recibe o quien la asigna.
   if (dto.type === 'FOTO_TIMBRADA') {
     if (!tienePermiso(user, 'rrhh.timbrar')) throw new ForbiddenException('Tu rol no puede timbrar.');
