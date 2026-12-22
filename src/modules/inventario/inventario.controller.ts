@@ -1,5 +1,6 @@
 import { OcultarPreciosInterceptor } from '../../common/interceptors/ocultar-precios.interceptor.js';
 import { tienePermiso } from '../../common/permisos/capacidades.js';
+import { buildDataGridResponse } from '../../common/dto/data-grid.dto.js';
 import { Controller, Post, Body, HttpCode, HttpStatus, BadRequestException, ForbiddenException, UseInterceptors } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiBody } from '@nestjs/swagger';
 import { InventarioService } from './inventario.service.js';
@@ -268,7 +269,6 @@ export class InventarioController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Resumen de inventario en bodegas' })
   async stockBodegasResumen(@Body() dto: StockResumenBodegasDto, @CurrentUser() user: any) {
-    if (tieneFuncion(user, FUNCION.PULIDOR)) throw new ForbiddenException('El pulidor solo consulta el stock de su propio kit.');
     return this.inventarioService.obtenerStockBodegasResumen(dto, user?.id);
   }
 
@@ -611,7 +611,8 @@ export class InventarioController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Listado de productos cuyo stock actual es menor o igual al stock mínimo' })
   async listStockBajo(@Body() dto: ListStockBajoDto, @CurrentUser() user: any) {
-    if (tieneFuncion(user, FUNCION.PULIDOR)) throw new ForbiddenException('El pulidor solo consulta el stock de su propio kit.');
+    // El pulidor no consulta el stock de bodega: página vacía (sin error en pantalla).
+    if (tieneFuncion(user, FUNCION.PULIDOR)) return buildDataGridResponse([], 0, 1, dto.pageSize ?? 20);
     return this.inventarioService.listStockBajo(dto);
   }
 

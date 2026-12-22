@@ -1669,7 +1669,10 @@ export class InventarioService {
         tieneFuncion(usuario, FUNCION.ASISTENTE_BODEGA) ||
         (!!usuario?.bodegaId && resolverAlcance(usuario).tipo !== 'GLOBAL');
 
-      if (isAsistente) {
+      // El pulidor no ve bodegas: solo el stock de su kit.
+      if (tieneFuncion(usuario, FUNCION.PULIDOR)) {
+        filteredRows = [];
+      } else if (isAsistente) {
         // Solo la bodega asignada al asistente (no toda la región ni Central)
         if (usuario?.bodegaId) {
           filteredRows = bodegasRows.filter((row) => row.id === usuario.bodegaId);
