@@ -268,6 +268,7 @@ export class InventarioController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Resumen de inventario en bodegas' })
   async stockBodegasResumen(@Body() dto: StockResumenBodegasDto, @CurrentUser() user: any) {
+    if (tieneFuncion(user, FUNCION.PULIDOR)) throw new ForbiddenException('El pulidor solo consulta el stock de su propio kit.');
     return this.inventarioService.obtenerStockBodegasResumen(dto, user?.id);
   }
 
@@ -609,7 +610,8 @@ export class InventarioController {
   @Post('stock-bajo/list')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Listado de productos cuyo stock actual es menor o igual al stock mínimo' })
-  async listStockBajo(@Body() dto: ListStockBajoDto) {
+  async listStockBajo(@Body() dto: ListStockBajoDto, @CurrentUser() user: any) {
+    if (tieneFuncion(user, FUNCION.PULIDOR)) throw new ForbiddenException('El pulidor solo consulta el stock de su propio kit.');
     return this.inventarioService.listStockBajo(dto);
   }
 

@@ -452,7 +452,17 @@ export class InventarioService {
    *  - `soloDeServicios`: solo los que tienen receta;
    *  - el resto: el stock físico de UNA bodega (la del asistente, la pedida o la Central).
    */
-  private async alcanceInsumos(dto: ListInsumosDto, user?: any) {
+  private async alcanceInsumos(dto: ListInsumosDto, user?: any): Promise<{ scopeWhere: Record<string, unknown>; agenciaTarget: any; bodegaStockId: string; pulidorId?: string }> {
+    // El pulidor (fijo o móvil) solo ve los insumos de su propio kit, con el stock de su kit.
+    if (user && tieneFuncion(user, FUNCION.PULIDOR)) {
+      const pulidorId = String(user.id);
+      return {
+        scopeWhere: { stocks: { some: { pulidorId, tipoUbicacion: { in: ['PULIDOR_FIJO', 'PULIDOR_MOVIL'] } } } },
+        agenciaTarget: null,
+        bodegaStockId: '',
+        pulidorId,
+      };
+    }
     // Sede propia: por ámbito (agencia) o por función del rol (líder, aprobador o lavador).
     const isScopedRole =
       tieneAlgunaFuncion(user, [FUNCION.LIDER_AGENCIA, FUNCION.APROBADOR, FUNCION.LAVADOR]) ||
@@ -517,9 +527,15 @@ export class InventarioService {
   }
 
   /** Stock (y mínimo de la sede) de cada insumo en el contexto: por agencia o por bodega. */
-  private async stockPorInsumo(alcance: { agenciaTarget: any; bodegaStockId: string }): Promise<Map<string, { stock: number; minimo?: number }>> {
+  private async stockPorInsumo(alcance: { agenciaTarget: any; bodegaStockId: string; pulidorId?: string }): Promise<Map<string, { stock: number; minimo?: number }>> {
     const mapa = new Map<string, { stock: number; minimo?: number }>();
-    if (alcance.agenciaTarget) {
+    if (alcance.pulidorId) {
+      const filas = await this.prisma.stockUbicacion.findMany({
+        where: { pulidorId: alcance.pulidorId, tipoUbicacion: { in: ['PULIDOR_FIJO', 'PULIDOR_MOVIL'] } },
+        select: { insumoId: true, cantidadActual: true, cantidadMinima: true },
+      });
+      for (const f of filas) mapa.set(f.insumoId, { stock: Number(f.cantidadActual), minimo: Number(f.cantidadMinima) });
+    } else if (alcance.agenciaTarget) {
       const filas = await this.prisma.stockUbicacion.findMany({
         where: { agenciaId: alcance.agenciaTarget.id, tipoUbicacion: 'AGENCIA' },
         select: { insumoId: true, cantidadActual: true, cantidadMinima: true },
@@ -551,7 +567,7 @@ export class InventarioService {
         { descripcion: { contains: dto.search, mode: 'insensitive' } },
       ];
     }
-    const { agenciaTarget, bodegaStockId } = alcance;
+    const { agenciaTarget, bodegaStockId, pulidorId } = alcance;
     const where = combinarWhere(base, alcance.scopeWhere);
 
     const insumos = await this.prisma.insumo.findMany({
@@ -576,7 +592,12 @@ export class InventarioService {
               where: { agenciaId: agenciaTarget.id, tipoUbicacion: 'AGENCIA' },
               include: { agencia: { select: { id: true, nombre: true } } },
             }
-          : { include: { agencia: { select: { id: true, nombre: true } } } },
+          : pulidorId
+            ? {
+                where: { pulidorId, tipoUbicacion: { in: ['PULIDOR_FIJO', 'PULIDOR_MOVIL'] } },
+                include: { agencia: { select: { id: true, nombre: true } } },
+              }
+            : { include: { agencia: { select: { id: true, nombre: true } } } },
         _count: { select: { stocks: true, alertas: true, presentaciones: true } },
       },
     });
@@ -590,6 +611,10 @@ export class InventarioService {
           stockMinimoAgencia: stockSede ? Number(stockSede.cantidadMinima) : Number(ins.stockMinimoAgencia ?? 2),
         };
       });
+    }
+    if (pulidorId) {
+      const stockKit = await this.stockPorInsumo(alcance);
+      return insumos.map((ins: any) => ({ ...ins, stockActual: stockKit.get(ins.id)?.stock ?? 0, bodegaIdStock: null }));
     }
     if (!bodegaStockId) {
       return insumos.map((ins: any) => ({ ...ins, stockActual: 0, bodegaIdStock: null }));
@@ -621,7 +646,7 @@ export class InventarioService {
 
     const pedidoPorStock = dto.sortField === 'stock' || dto.sortField === 'alerta';
     const necesitaStock = !!dto.nivelStock || pedidoPorStock;
-    const stockMap = agenciaTarget || bodegaStockId ? await this.stockPorInsumo(alcance) : new Map();
+    const stockMap = agenciaTarget || bodegaStockId || alcance.pulidorId ? await this.stockPorInsumo(alcance) : new Map();
 
     // Datos livianos de la lista: sin stocks por ubicación, recetas ni presentaciones.
     const incluir = {
@@ -4102,6 +4127,80 @@ export class InventarioService {
   }
 
   /**
+   * Cada 15 minutos revisa el stock de agencias y kits de pulidor: si un insumo está en o bajo su mínimo y no tiene una alerta abierta,
+   * la crea y avisa (un solo aviso por sede o kit, con todos sus insumos). Así avisa también lo que ya estaba bajo, no solo lo que baja al
+   * terminar un servicio. Mientras la alerta siga abierta no se repite el aviso.
+   */
+  @Cron('*/15 * * * *')
+  async revisarStockBajo(): Promise<number> {
+    if (!this.notifications) return 0;
+    try {
+      const emisor = await this.prisma.user.findFirst({
+        where: { estado: 1, role: rolConFuncion(FUNCION.ADMINISTRADOR) },
+        select: { id: true },
+      });
+      if (!emisor) return 0;
+      const filas = await this.prisma.stockUbicacion.findMany({
+        where: { tipoUbicacion: { in: ['AGENCIA', 'PULIDOR_FIJO', 'PULIDOR_MOVIL'] }, insumo: { estado: 1 } },
+        select: {
+          insumoId: true, tipoUbicacion: true, agenciaId: true, pulidorId: true, cantidadActual: true, cantidadMinima: true,
+          insumo: { select: { nombre: true, stockMinimoAgencia: true } },
+        },
+      });
+      const bajos = filas
+        .map((f) => {
+          const minimo = Number(f.cantidadMinima) > 0 ? Number(f.cantidadMinima) : Number(f.insumo.stockMinimoAgencia ?? 0);
+          return { f, minimo, actual: Number(f.cantidadActual) };
+        })
+        .filter((x) => x.minimo > 0 && x.actual <= x.minimo)
+        .filter((x) => (x.f.tipoUbicacion === 'AGENCIA' ? !!x.f.agenciaId : !!x.f.pulidorId));
+      if (!bajos.length) return 0;
+
+      const abiertas = await this.prisma.alertaStock.findMany({
+        where: { estado: { in: ['PENDIENTE', 'EN_PROCESO'] }, insumoId: { in: [...new Set(bajos.map((x) => x.f.insumoId))] } },
+        select: { insumoId: true, agenciaId: true, pulidorId: true },
+      });
+      const clave = (insumoId: string, pulidorId?: string | null, agenciaId?: string | null) => `${insumoId}|${pulidorId ? `P${pulidorId}` : `A${agenciaId ?? ''}`}`;
+      const yaAbiertas = new Set(abiertas.map((a) => clave(a.insumoId, a.pulidorId, a.agenciaId)));
+
+      const porSede = new Map<string, { agenciaId?: string; pulidorId?: string; nombres: string[]; peor: string }>();
+      let nuevas = 0;
+      for (const { f, minimo, actual } of bajos) {
+        const esKit = f.tipoUbicacion !== 'AGENCIA';
+        const k = clave(f.insumoId, esKit ? f.pulidorId : null, esKit ? null : f.agenciaId);
+        if (yaAbiertas.has(k)) continue;
+        const nivel = actual <= 0 ? 'AGOTADO' : actual < minimo * 0.5 ? 'CRITICO' : 'BAJO';
+        await this.prisma.alertaStock.create({
+          data: {
+            insumoId: f.insumoId,
+            nivel,
+            agenciaId: f.agenciaId ?? null,
+            pulidorId: esKit ? f.pulidorId : null,
+            usuarioEmisorId: esKit && f.pulidorId ? f.pulidorId : emisor.id,
+            mensaje: `Stock bajo detectado automáticamente. Stock actual: ${actual.toFixed(3)} (mínimo ${minimo}).`,
+            stockReportado: actual,
+          },
+        });
+        yaAbiertas.add(k);
+        nuevas++;
+        const sede = esKit ? `P${f.pulidorId}` : `A${f.agenciaId}`;
+        const grupo = porSede.get(sede) ?? { agenciaId: esKit ? (f.agenciaId ?? undefined) : (f.agenciaId ?? undefined), pulidorId: esKit ? (f.pulidorId ?? undefined) : undefined, nombres: [], peor: 'BAJO' };
+        grupo.nombres.push(f.insumo.nombre);
+        if (nivel === 'AGOTADO' || (nivel === 'CRITICO' && grupo.peor === 'BAJO')) grupo.peor = nivel;
+        porSede.set(sede, grupo);
+      }
+      for (const g of porSede.values()) {
+        const nombre = g.nombres.length > 3 ? `${g.nombres.slice(0, 3).join(', ')} y ${g.nombres.length - 3} más` : g.nombres.join(', ');
+        await this.notifications.notificarAlertaStock({ insumoNombre: nombre, nivel: g.peor, agenciaId: g.agenciaId, pulidorId: g.pulidorId });
+      }
+      return nuevas;
+    } catch (err) {
+      this.logger.warn(`No se pudo revisar el stock bajo: ${(err as Error).message}`);
+      return 0;
+    }
+  }
+
+  /**
    * Despachos (envíos) con paginación, orden, búsqueda y filtros en el servidor.
    *
    * - Sin `page` ni `pageSize` (clientes antiguos, como la app móvil): arreglo con hasta 100 despachos.
@@ -5777,6 +5876,11 @@ export class InventarioService {
         return { mode: 'FILTER', ubicacionIds: [bodegaId, 'BODEGA_CENTRAL', 'bod_central'], incluirSinUbicacion: true, responsableId: usuarioId };
       }
       return { mode: 'FILTER', ubicacionIds: [bodegaId], incluirSinUbicacion: false, responsableId: usuarioId };
+    }
+
+    // El pulidor solo ve los movimientos de su propio kit (y lo que él registró), nunca los de su agencia.
+    if (tieneFuncion(usuario, FUNCION.PULIDOR)) {
+      return { mode: 'FILTER', ubicacionIds: [String(usuarioId), `PULIDOR_${usuarioId}`], incluirSinUbicacion: false, responsableId: usuarioId };
     }
 
     // Otros roles con bodega asignada → solo esa bodega
