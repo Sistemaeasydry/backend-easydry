@@ -192,7 +192,13 @@ export class InformesInspeccionService {
     if (dto.desde || dto.hasta) {
       filtros.fecha = { ...(dto.desde ? { gte: fechaDia(dto.desde) } : {}), ...(dto.hasta ? { lte: fechaDia(dto.hasta) } : {}) };
     }
-    const where = combinarWhere(this.whereVisible(user), filtros, whereBusqueda(['numero', 'asunto'], dto.search));
+    const where = combinarWhere(
+      this.whereVisible(user),
+      filtros,
+      whereBusqueda(['numero', 'asunto'], dto.search),
+      whereBusqueda(['destinatarioNombre'], dto.destinatario),
+      whereBusqueda(['asunto'], dto.asunto),
+    );
 
     return listarPaginable(dto, {
       where,

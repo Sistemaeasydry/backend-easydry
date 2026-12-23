@@ -34,6 +34,10 @@ export class ListInformesDto extends PaginacionOpcionalDto {
   @IsOptional() @IsIn(ESTADOS_INFORME) estado?: string;
   @ApiPropertyOptional({ enum: CALIFICACIONES as unknown as string[], description: 'Filtrar por calificación' })
   @IsOptional() @IsIn(CALIFICACIONES) calificacion?: string;
+  @ApiPropertyOptional({ description: 'Destinatario (PARA): cada palabra debe aparecer en su nombre' })
+  @IsOptional() @IsString() @MaxLength(120) destinatario?: string;
+  @ApiPropertyOptional({ description: 'Asunto: cada palabra debe aparecer en el asunto' })
+  @IsOptional() @IsString() @MaxLength(200) asunto?: string;
   @ApiPropertyOptional({ description: 'Fecha inicial (ISO 8601)', example: '2026-11-01' })
   @IsOptional() @IsDateString() desde?: string;
   @ApiPropertyOptional({ description: 'Fecha final (ISO 8601)', example: '2026-11-30' })
