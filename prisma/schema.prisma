@@ -1936,6 +1936,10 @@ model InformePlanAccion {
   fechaCompromiso       DateTime?         @db.Date
   /// Quién recibe la tarea de RRHH que nace de este plan al guardar el informe (opcional). La tarea creada queda en `tareas_rrhh.planId`.
   responsableId         String?
+  /// GENERAL | MANTENIMIENTO (el de mantenimiento indica las máquinas en `maquinariaIds`)
+  categoria             String            @default("GENERAL")
+  /// Máquinas a las que se refiere el plan (ids de `Maquinaria`); solo en planes de mantenimiento.
+  maquinariaIds         String[]          @default([])
   /// BAJA | MEDIA | ALTA | CRITICA
   prioridad             String            @default("MEDIA")
   /// PENDIENTE | EN_PROCESO | COMPLETADO | CANCELADO (VENCIDO se calcula: compromiso pasado y aún abierto)

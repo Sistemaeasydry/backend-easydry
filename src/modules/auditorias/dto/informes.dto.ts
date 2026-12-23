@@ -87,6 +87,12 @@ export class PlanAccionDto {
   /** Opcional: quien recibe una tarea de RRHH con este plan al guardar el informe. Sin responsable no hay tarea. */
   @ApiPropertyOptional({ format: 'uuid', description: 'Opcional: quien recibe una tarea de RRHH con este plan al guardar el informe' })
   @IsOptional() @IsUUID() responsableId?: string;
+  @ApiPropertyOptional({ description: 'Fecha límite del plan (y de su tarea). Obligatoria para guardar el informe de forma definitiva.', example: '2026-12-30' })
+  @IsOptional() @IsDateString() fechaCompromiso?: string | null;
+  @ApiPropertyOptional({ enum: ['GENERAL', 'MANTENIMIENTO'] })
+  @IsOptional() @IsIn(['GENERAL', 'MANTENIMIENTO']) categoria?: string;
+  @ApiPropertyOptional({ type: [String], maxItems: 30, description: 'Máquinas a las que se refiere el plan (de mantenimiento)' })
+  @IsOptional() @IsArray() @ArrayMaxSize(30) @IsUUID(undefined, { each: true }) maquinariaIds?: string[];
 }
 
 export class GuardarInformeDto {

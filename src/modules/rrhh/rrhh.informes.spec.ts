@@ -26,7 +26,8 @@ describe('tareas de RRHH desde un informe de inspección (base real)', () => {
 
   const contenido = (planes: Array<Record<string, unknown>>) => ({
     agenciaId: agencia.id, destinatarioNombre: 'Jefe de taller', asunto: 'Visita', antecedentes: 'n/a', desarrollo: 'Todo en orden',
-    calificacion: 'BUENO', novedades: [{ titulo: 'Novedad sin tarea' }], actividades: [{ nombre: 'Revisión' }], planes,
+    calificacion: 'BUENO', novedades: [{ titulo: 'Novedad sin tarea' }], actividades: [{ nombre: 'Revisión' }],
+    planes: planes.map((p) => ({ fechaCompromiso: '2026-12-31', ...p })),
   });
 
   const informeListo = async (planes: Array<Record<string, unknown>>, quien = 'supervisor') => {
@@ -71,11 +72,10 @@ describe('tareas de RRHH desde un informe de inspección (base real)', () => {
     expect(await env.prisma.tareaRrhh.count({ where: { informeId: x.id } })).toBe(0);
   });
 
-  it('al guardar el informe, cada plan con responsable se vuelve una tarea Pendiente; el que no tiene, no', async () => {
+  it('al guardar el informe, cada plan con responsable se vuelve una tarea Pendiente; y sin responsable no se puede guardar', async () => {
     const x = await informeListo([
       { problema: 'Piso mojado', accionRequerida: 'Bahía 2', responsableId: ids.lavador },
       { problema: 'Sin descripción', responsableId: ids.lavador2 },
-      { problema: 'Sin responsable', accionRequerida: 'Nadie' },
     ]);
     const guardado = await informes.guardar(x.id, actores.supervisor);
     expect(guardado.estado).toBe('GUARDADO');
@@ -133,14 +133,26 @@ Sin descripción`);
     expect(directa.asignadoA.id).toBe(admin.id);
   });
 
-  it('quitar el responsable antes de guardar evita la tarea', async () => {
-    const x = await informeListo([{ problema: 'Se arrepintió', accionRequerida: 'x', responsableId: ids.lavador }]);
-    const d = await informes.detail(x.id, actores.supervisor);
-    await informes.update({ ...contenido([{ id: d.planes[0].id, problema: 'Se arrepintió', accionRequerida: 'x' }]), id: x.id } as never, actores.supervisor);
-    for (const [tipo, nombre] of [['RESPONSABLE', 'Ana Ruiz'], ['JEFE_TALLER', 'Mario López'], ['LIDER_BAHIA', 'Luis Paz']]) {
-      await informes.firmar({ informeId: x.id, tipo, nombre, imagen: PNG } as never, actores.supervisor);
-    }
-    await informes.guardar(x.id, actores.supervisor);
+  it('un plan sin responsable o sin fecha impide guardar el informe; uno de mantenimiento exige sus máquinas', async () => {
+    const x = await informeListo([{ problema: 'Sin responsable', accionRequerida: 'x' }, { problema: 'Sin fecha', responsableId: ids.lavador, fechaCompromiso: null }, { problema: 'Sin máquinas', responsableId: ids.lavador, categoria: 'MANTENIMIENTO' }]);
+    await expect(informes.guardar(x.id, actores.supervisor)).rejects.toThrow(/a quién se le asigna.*la fecha límite.*las máquinas del mantenimiento/);
     expect(await env.prisma.tareaRrhh.count({ where: { informeId: x.id } })).toBe(0);
+  });
+
+  it('al completar la tarea el plan queda completado; si la devuelven, vuelve a estar en proceso', async () => {
+    const x = await informeListo([{ problema: 'Plan con tarea', accionRequerida: 'Hacerlo', responsableId: ids.lavador }]);
+    await informes.guardar(x.id, actores.supervisor);
+    const tarea = await env.prisma.tareaRrhh.findFirstOrThrow({ where: { informeId: x.id } });
+    expect(tarea.fechaLimite).toBeTruthy();
+    await env.prisma.tareaRrhh.update({ where: { id: tarea.id }, data: { estado: 'COMPLETADA' } });
+    // Se simula el cierre por el servicio real: completar exige evidencia, así que se prueba el sincronizador directo.
+    await (tareas as any).sincronizarPlan(tarea.planId, 'COMPLETADO', actores.lavador, tarea.titulo);
+    let plan = await env.prisma.informePlanAccion.findUniqueOrThrow({ where: { id: tarea.planId as string } });
+    expect(plan.estado).toBe('COMPLETADO');
+    expect(plan.completadoEn).toBeTruthy();
+    await (tareas as any).sincronizarPlan(tarea.planId, 'EN_PROCESO', actores.supervisor, tarea.titulo);
+    plan = await env.prisma.informePlanAccion.findUniqueOrThrow({ where: { id: tarea.planId as string } });
+    expect(plan.estado).toBe('EN_PROCESO');
+    expect(plan.completadoEn).toBeNull();
   });
 });

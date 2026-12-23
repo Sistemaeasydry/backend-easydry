@@ -66,6 +66,9 @@ const lista = (a: string[] | undefined | null): string[] => (a ?? []).map((x) =>
 const sinCambios = (previa: object, nuevo: Record<string, unknown>): boolean =>
   Object.entries(nuevo).every(([campo, valor]) => JSON.stringify((previa as Record<string, unknown>)[campo]) === JSON.stringify(valor));
 
+/** Último instante del día (hora de Ecuador) de una fecha guardada como día. */
+const finDelDiaEcuador = (dia: Date): Date => new Date(dia.getTime() + 29 * 3_600_000 - 1000);
+
 /** Guardar un informe con muchas novedades, fotos y firmas supera los 5 s que Prisma da por defecto a una transacción. */
 const TX_OPCIONES = { timeout: 30_000, maxWait: 10_000 };
 
@@ -436,7 +439,23 @@ export class InformesInspeccionService {
   // ───────────────────────── Detalle ─────────────────────────
 
   async detail(id: string, user: any) {
-    return this.aDetalle(await this.cargarAlineado(id, user), user);
+    const informe = await this.cargarAlineado(id, user);
+    const detalle = this.aDetalle(informe, user);
+    // Los planes de mantenimiento nombran sus máquinas (código y nombre) y a quién se le asignó su tarea.
+    const ids = [...new Set((informe.planes ?? []).flatMap((p: any) => (p.maquinariaIds ?? []) as string[]))];
+    const maquinas = ids.length ? await this.prisma.maquinaria.findMany({ where: { id: { in: ids } }, select: { id: true, codigo: true, nombre: true } }) : [];
+    const porId = new Map(maquinas.map((m) => [m.id, m]));
+    const personas = [...new Set((informe.planes ?? []).map((p: any) => p.responsableId).filter(Boolean) as string[])];
+    const usuarios = personas.length ? await this.prisma.user.findMany({ where: { id: { in: personas } }, select: { id: true, name: true, lastname: true } }) : [];
+    const nombrePorId = new Map(usuarios.map((u) => [u.id, apellidosNombres(u)]));
+    return {
+      ...detalle,
+      planes: detalle.planes.map((p: any) => ({
+        ...p,
+        maquinas: (p.maquinariaIds as string[]).map((id) => porId.get(id)).filter(Boolean),
+        responsableNombre: p.responsableId ? nombrePorId.get(p.responsableId) ?? null : null,
+      })),
+    };
   }
 
   private aPlan(p: any, hoy: Date) {
@@ -453,6 +472,8 @@ export class InformesInspeccionService {
       observaciones: p.observaciones,
       evidenciaCumplimiento: p.evidenciaCumplimiento ?? [],
       responsableId: p.responsableId ?? null,
+      categoria: p.categoria ?? 'GENERAL',
+      maquinariaIds: p.maquinariaIds ?? [],
       completadoEn: p.completadoEn?.toISOString() ?? null,
     };
   }
@@ -736,12 +757,12 @@ export class InformesInspeccionService {
   }
 
   private async sincronizarPlanes(tx: Tx, informeId: string, agenciaId: string, items: PlanAccionDto[]) {
-    const existentes = new Map((await tx.informePlanAccion.findMany({ where: { informeId }, select: { id: true, agenciaId: true, problema: true, accionRequerida: true, evidenciaCumplimiento: true, orden: true, responsableId: true } })).map((x) => [x.id, x]));
+    const existentes = new Map((await tx.informePlanAccion.findMany({ where: { informeId }, select: { id: true, agenciaId: true, problema: true, accionRequerida: true, evidenciaCumplimiento: true, orden: true, responsableId: true, fechaCompromiso: true, categoria: true, maquinariaIds: true } })).map((x) => [x.id, x]));
     const conservar = items.filter((i) => i.id && existentes.has(i.id)).map((i) => i.id as string);
     if (conservar.length !== existentes.size) await tx.informePlanAccion.deleteMany({ where: { informeId, id: { notIn: conservar } } });
-    // El responsable de un plan es siempre la agencia del informe y su fecha es la del día en que se crea.
+    // Quien recibe el plan es la persona elegida (su tarea); la agencia del informe queda como responsable de área.
     const agencia = items.some((p) => !p.id || !existentes.has(p.id)) ? await tx.agencia.findUnique({ where: { id: agenciaId }, select: { nombre: true } }) : null;
-    const creacion = { areaResponsable: '', personaResponsable: agencia?.nombre ?? '', fechaCompromiso: hoyEcuador() };
+    const creacion = { areaResponsable: '', personaResponsable: agencia?.nombre ?? '' };
     const nuevos: Prisma.InformePlanAccionUncheckedCreateInput[] = [];
     for (const [orden, p] of items.entries()) {
       // Prioridad, estado y observaciones ya no se piden al crear el informe: quedan con el valor de la base (media, pendiente, vacío).
@@ -753,6 +774,10 @@ export class InformesInspeccionService {
         evidenciaCumplimiento: lista(p.evidenciaCumplimiento),
         orden,
         responsableId: p.responsableId ?? null,
+        fechaCompromiso: p.fechaCompromiso ? new Date(`${String(p.fechaCompromiso).slice(0, 10)}T00:00:00.000Z`) : null,
+        categoria: p.categoria === 'MANTENIMIENTO' ? 'MANTENIMIENTO' : 'GENERAL',
+        // Las máquinas solo valen en un plan de mantenimiento.
+        maquinariaIds: p.categoria === 'MANTENIMIENTO' ? lista(p.maquinariaIds) : [],
       };
       const previo = p.id ? existentes.get(p.id) : undefined;
       if (previo) {
@@ -780,6 +805,13 @@ export class InformesInspeccionService {
       requiereSello: !!this.selloDeAgencia(informe),
       firmadas: (informe.firmas ?? []).filter((f: any) => f.imagen && f.vigente !== false).map((f: any) => f.tipo),
     });
+    // Todo plan de acción genera una tarea: sin responsable y fecha no hay a quién exigirle ni cuándo.
+    (informe.planes ?? []).forEach((p: any, i: number) => {
+      const n = `el plan de acción ${i + 1}`;
+      if (!p.responsableId) faltan.push(`${n}: a quién se le asigna`);
+      if (!p.fechaCompromiso) faltan.push(`${n}: la fecha límite`);
+      if (p.categoria === 'MANTENIMIENTO' && !(p.maquinariaIds ?? []).length) faltan.push(`${n}: las máquinas del mantenimiento`);
+    });
     if (faltan.length) throw new BadRequestException(`Antes de guardar el informe completa: ${faltan.join(', ')}.`);
     // Los planes de acción con responsable se vuelven tareas de RRHH en la misma transacción que guarda el informe. Si algún responsable
     // no es válido (inactivo, fuera de tu alcance) el informe no se guarda y se avisa antes de tocar nada.
@@ -793,9 +825,12 @@ export class InformesInspeccionService {
       fotosDePlan.set(p.id, fotos ?? []);
     }
     const creadas: string[] = [];
+    const idsMaquinas = [...new Set(conResponsable.flatMap((p: any) => (p.maquinariaIds ?? []) as string[]))];
+    const maquinas = idsMaquinas.length ? await this.prisma.maquinaria.findMany({ where: { id: { in: idsMaquinas } }, select: { id: true, codigo: true, nombre: true } }) : [];
+    const etiquetaMaquina = new Map(maquinas.map((m) => [m.id, `${m.codigo} · ${m.nombre}`]));
     await this.cambiarEstado(informe, 'GUARDADO', user, 'GUARDADO', 'Informe firmado y guardado de forma definitiva.', { guardadoEn: new Date() }, async (tx) => {
       for (const p of conResponsable) {
-        const t = await this.tareas?.crearDesdePlan({ informeId: informe.id, planId: p.id, titulo: p.problema, descripcion: p.accionRequerida, asignadoAId: p.responsableId as string, agencia: informe.agencia.nombre, adjuntos: fotosDePlan.get(p.id) }, user, tx);
+        const t = await this.tareas?.crearDesdePlan({ informeId: informe.id, planId: p.id, titulo: p.problema, descripcion: p.accionRequerida, asignadoAId: p.responsableId as string, agencia: informe.agencia.nombre, adjuntos: fotosDePlan.get(p.id), fechaLimite: p.fechaCompromiso ? finDelDiaEcuador(p.fechaCompromiso) : undefined, maquinas: ((p.maquinariaIds ?? []) as string[]).map((id) => etiquetaMaquina.get(id)).filter((x): x is string => !!x) }, user, tx);
         if (t?.id) creadas.push(t.id);
       }
     });

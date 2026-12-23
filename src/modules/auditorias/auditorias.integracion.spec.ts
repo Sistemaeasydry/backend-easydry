@@ -105,7 +105,7 @@ describe('auditorías (informes de inspección y 5S) — base real', () => {
       antecedentes: 'Sin antecedentes',
       novedades: [{ titulo: 'Manguera rota', categoria: 'MAQUINARIA', fotos: [] }],
       actividades: [{ nombre: 'Revisión de bahías' }],
-      planes: [{ problema: 'Cambiar manguera' }],
+      planes: [{ problema: 'Cambiar manguera', responsableId: u.lavador.id, fechaCompromiso: new Date(Date.now() - 5 * 3600 * 1000).toISOString().slice(0, 10) }],
     });
 
     it('solo se puede crear en una agencia del alcance', async () => {
@@ -138,7 +138,7 @@ describe('auditorías (informes de inspección y 5S) — base real', () => {
       expect(d.calificacion).toBe('BUENO');
       expect(d.calificadoPorNombre).toBeTruthy();
       expect(d.novedades).toHaveLength(1);
-      // El responsable del plan es la agencia del informe y su fecha es la del día en que se crea: nunca «vencido».
+      // El plan lleva la fecha límite elegida (hoy, así que no está «vencido») y la persona que recibe su tarea.
       expect(d.planes[0].estadoEfectivo).toBe('PENDIENTE');
       expect(d.planes[0].personaResponsable).toBe(d.agencia.nombre);
       expect(d.planes[0].fechaCompromiso).toBe(new Date(Date.now() - 5 * 3600 * 1000).toISOString().slice(0, 10));

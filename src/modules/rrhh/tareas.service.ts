@@ -1,3 +1,4 @@
+import { rolDeUsuario } from '../../common/permisos/alias-roles.js';
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { Prisma, TipoNotificacion } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -33,6 +34,10 @@ export interface DatosTareaDeInforme {
   agencia: string;
   /** Fotos del plan, ya revisadas con `prepararFotosDeInforme`. */
   adjuntos?: Prisma.TareaAdjuntoCreateWithoutTareaInput[];
+  /** Fecha límite del plan: pasa a ser la de la tarea. */
+  fechaLimite?: Date;
+  /** Máquinas (código · nombre) de un plan de mantenimiento: se nombran en la descripción. */
+  maquinas?: string[];
 }
 
 /**
@@ -354,7 +359,8 @@ export class TareasService {
       data: {
         titulo: (datos.titulo || datos.descripcion).trim().slice(0, 150) || 'Tarea de informe',
         descripcion: `Tarea generada de la agencia ${datos.agencia}.
-${(datos.descripcion || datos.titulo).trim()}`.slice(0, 2000),
+${(datos.descripcion || datos.titulo).trim()}${datos.maquinas?.length ? `\nMáquinas: ${datos.maquinas.join('; ')}` : ''}`.slice(0, 2000),
+        fechaLimite: datos.fechaLimite ?? null,
         asignadoAId: persona.id,
         asignadoPorId: String(user.id),
         agenciaId: persona.agenciaId ?? null,
@@ -396,8 +402,34 @@ ${(datos.descripcion || datos.titulo).trim()}`.slice(0, 2000),
       where: { id: t.id },
       data: { estado: 'COMPLETADA', respuesta, completadaEn: new Date(), adjuntos: { create: adjuntos }, historial: { create: { accion: 'COMPLETADA', actorId: String(user.id), detalle: null } } },
     });
+    await this.sincronizarPlan(t.planId, 'COMPLETADO', user, t.titulo);
     await this.avisar([t.asignadoPorId], 'Tarea completada', `${nombreDe(t.asignadoA)} completó «${t.titulo}». Revísala.`, t, 'TAREA_COMPLETADA');
     return this.presentarUna(t.id, user);
+  }
+
+  /**
+   * El plan de acción de un informe sigue a su tarea: completada la tarea, el plan queda completado (con su fecha); si quien la asignó la
+   * devuelve, el plan vuelve a estar en proceso. Nunca toca un plan cancelado. Un fallo aquí no deshace la acción de la tarea.
+   */
+  private async sincronizarPlan(planId: string | null, estado: 'COMPLETADO' | 'EN_PROCESO', user: any, titulo: string) {
+    if (!planId) return;
+    try {
+      const plan = await this.prisma.informePlanAccion.findUnique({ where: { id: planId }, select: { id: true, estado: true, informeId: true, completadoEn: true } });
+      if (!plan || plan.estado === 'CANCELADO' || plan.estado === estado) return;
+      await this.prisma.informePlanAccion.update({ where: { id: plan.id }, data: { estado, completadoEn: estado === 'COMPLETADO' ? plan.completadoEn ?? new Date() : null } });
+      await this.prisma.informeHistorial.create({
+        data: {
+          informeId: plan.informeId,
+          accion: 'SEGUIMIENTO_PLAN',
+          usuarioId: String(user.id),
+          usuarioNombre: nombreDe(user) || 'Sistema',
+          rol: rolDeUsuario(user),
+          detalle: `Plan «${titulo.slice(0, 60)}»: ${plan.estado} → ${estado} (por su tarea).`,
+        },
+      });
+    } catch (e) {
+      this.logger.warn(`No se pudo actualizar el plan ${planId} desde su tarea: ${e}`);
+    }
   }
 
   async revisar(dto: RevisarTareaDto, user: any) {
@@ -417,6 +449,7 @@ ${(datos.descripcion || datos.titulo).trim()}`.slice(0, 2000),
         where: { id: t.id },
         data: { estado: 'PENDIENTE', completadaEn: null, historial: { create: { accion: 'DEVUELTA', actorId: String(user.id), detalle: motivo } } },
       });
+      await this.sincronizarPlan(t.planId, 'EN_PROCESO', user, t.titulo);
       await this.avisar([t.asignadoAId], 'Tarea devuelta', `«${t.titulo}» volvió a Pendiente: ${motivo}`, t, 'TAREA_DEVUELTA');
     }
     return this.presentarUna(t.id, user);
