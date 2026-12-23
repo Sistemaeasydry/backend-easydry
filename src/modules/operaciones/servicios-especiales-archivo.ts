@@ -14,6 +14,7 @@ export interface ParamsEspeciales {
   agenciaId?: string;
   sucursalId?: string;
   operadorId?: string;
+  operadorNombre?: string;
   estado?: string;
   tipoServicio?: string;
   search?: string;
@@ -116,7 +117,13 @@ export class ServiciosEspecialesArchivo {
         default:
           return null;
       }
-      if (p.operadorId) y('operadorId', p.operadorId);
+      // Responsable o parte del equipo asignado.
+      const delEquipo = async (ids: string[]) => {
+        const asignados = ids.length ? await this.historico.idsDePadresPorHijo({ tabla: 'servicio_especial', hijo: 'servicio_especial_operador', filtros: { operadorId: ids } }) : [];
+        return [{ columna: 'operadorId', igual: ids }, { columna: 'id', igual: asignados }] as Termino[];
+      };
+      if (p.operadorId) grupos.push(await delEquipo([p.operadorId]));
+      for (const palabra of this.palabras(p.operadorNombre)) grupos.push(await delEquipo(await this.usuariosQueContienen(palabra)));
     }
 
     // 2. Tipo de servicio (contiene, sin distinguir mayúsculas).

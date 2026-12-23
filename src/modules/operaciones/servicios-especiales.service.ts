@@ -314,12 +314,26 @@ export class ServiciosEspecialesService {
           where.id = { in: [] };
       }
 
-    if (
-      query.operadorId &&
-      !where.operadorId &&
-      !tieneFuncion(currentUser, FUNCION.PULIDOR)
-    ) {
-      where.operadorId = query.operadorId;
+    // Filtro por pulidor: cuenta al responsable y a todos los asignados a la OT (un pulidor fijo suele ir como segundo).
+    // Va aparte de where.OR (que es el alcance del usuario) para que no se pisen.
+    const filtrosOperador: Array<Record<string, unknown>> = [];
+    if (query.operadorId && !tieneFuncion(currentUser, FUNCION.PULIDOR)) {
+      filtrosOperador.push({
+        OR: [
+          { operadorId: query.operadorId },
+          { operadoresAsignados: { some: { operadorId: query.operadorId } } },
+        ],
+      });
+    }
+    if (query.operadorNombre?.trim() && !tieneFuncion(currentUser, FUNCION.PULIDOR)) {
+      const campos = ['name', 'lastname'];
+      const delResponsable = whereBusqueda(campos.map((c) => `operador.${c}`), query.operadorNombre);
+      const delEquipo = whereBusqueda(campos, query.operadorNombre);
+      if (delResponsable && delEquipo) {
+        filtrosOperador.push({
+          OR: [delResponsable, { operadoresAsignados: { some: { operador: delEquipo } } }],
+        });
+      }
     }
 
     if (query.estado && query.estado !== 'Todos' && query.estado !== 'TODOS') {
@@ -355,7 +369,7 @@ export class ServiciosEspecialesService {
       };
     }
 
-    const busqueda = whereBusqueda(
+    const busquedaTexto = whereBusqueda(
       [
         'codigoSE',
         'ordenTrabajoOT',
@@ -370,6 +384,7 @@ export class ServiciosEspecialesService {
       ],
       query.search,
     );
+    const busqueda = combinarWhere(busquedaTexto, ...filtrosOperador);
 
     const desde = query.fechaDesde ? new Date(query.fechaDesde) : null;
     const hasta = query.fechaHasta ? new Date(query.fechaHasta) : null;

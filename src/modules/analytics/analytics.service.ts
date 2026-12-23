@@ -176,6 +176,13 @@ export class AnalyticsService {
    * (→ agencia → región) y con quien los reporta, así que «incidentes de un pulidor» se resuelve por el
    * reportante: es el único vínculo disponible sin tocar el schema.
    */
+  /** Servicios del pulidor: como responsable o como parte del equipo asignado (un pulidor fijo suele ir como segundo). */
+  private wherePulidor(pulidorId?: string): Record<string, unknown> {
+    return pulidorId
+      ? { AND: [{ OR: [{ operadorId: pulidorId }, { operadoresAsignados: { some: { operadorId: pulidorId } } }] }] }
+      : {};
+  }
+
   private filtroIncidentePulidor(pulidorId?: string): Record<string, unknown> {
     return pulidorId ? { reportadoPorId: pulidorId } : {};
   }
@@ -327,7 +334,7 @@ export class AnalyticsService {
     const where: any = { horaIngreso: { gte: desde, lte: hasta }, estado: { in: finalizados } };
     if (hayFiltro) where.bahia = { agencia: filtro };
     // Filtro por pulidor: acota a los servicios de ese operador (dimensión POLISHER).
-    if (dto?.pulidorId) where.operadorId = dto.pulidorId;
+    Object.assign(where, this.wherePulidor(dto?.pulidorId));
     // Filtro por tipo de servicio (generales / especiales), combinable con todo lo anterior.
     Object.assign(where, this.filtroCategoria(this.servFiltro(dto)));
 
@@ -537,9 +544,9 @@ export class AnalyticsService {
     }
     // El filtro por pulidor también acota los KPIs estratégicos al operador elegido.
     if (pulidorId) {
-      whereServicios.operadorId = pulidorId;
-      whereServiciosMes.operadorId = pulidorId;
-      whereServiciosAnt.operadorId = pulidorId;
+      Object.assign(whereServicios, this.wherePulidor(pulidorId));
+      Object.assign(whereServiciosMes, this.wherePulidor(pulidorId));
+      Object.assign(whereServiciosAnt, this.wherePulidor(pulidorId));
     }
     // Tipo de servicio (generales / especiales): aplica a los tres periodos comparados.
     if (categoriaServicio && (typeof categoriaServicio === 'string' || categoriaServicio.categoria || categoriaServicio.ids?.length)) {
@@ -1106,7 +1113,7 @@ this.federados.count('servicioLavado', {
   private async getEjecutivoMetrics(filtro: any, hayFiltro: boolean, startOfDay: Date, endOfDay: Date, hace30Dias: Date, isSupervisorView: boolean, dto: DashboardAnalyticsDto = {}) {
     const servicioWhere: any = { horaIngreso: { gte: startOfDay, lte: endOfDay }, ...this.filtroCategoria(this.servFiltro(dto)) };
     if (hayFiltro) servicioWhere.bahia = { agencia: filtro };
-    if (dto?.pulidorId) servicioWhere.operadorId = dto.pulidorId;
+    Object.assign(servicioWhere, this.wherePulidor(dto?.pulidorId));
     const incPulidor = this.filtroIncidentePulidor(dto?.pulidorId);
     const alcanceMaq = hayFiltro ? { agencia: filtro } : {};
 
@@ -2226,7 +2233,7 @@ this.federados.count('servicioLavado', {
     const seWhere: any = {
       deletedAt: null,
       ...(hayFiltro ? { agencia: filtro } : {}),
-      ...(dto?.pulidorId ? { operadorId: dto.pulidorId } : {}),
+      ...this.wherePulidor(dto?.pulidorId),
       ...(nombresServicios.length ? { tipoServicio: { in: nombresServicios } } : {}),
     };
 
@@ -2234,7 +2241,7 @@ this.federados.count('servicioLavado', {
       deletedAt: null,
       createdAt: ventana,
       ...(hayFiltro ? { bahia: { agencia: filtro } } : {}),
-      ...(dto?.pulidorId ? { operadorId: dto.pulidorId } : {}),
+      ...this.wherePulidor(dto?.pulidorId),
       ...this.filtroCategoria(this.servFiltro(dto)),
     };
 

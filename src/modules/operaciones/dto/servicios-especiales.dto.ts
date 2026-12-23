@@ -37,6 +37,11 @@ export class QueryServicioEspecialDto {
   @IsOptional()
   operadorId?: string;
 
+  @ApiPropertyOptional({ description: 'Nombre del pulidor (cada palabra debe aparecer en su nombre o apellido)' })
+  @IsString()
+  @IsOptional()
+  operadorNombre?: string;
+
   @ApiPropertyOptional({
     description:
       'Pulidores asignados en orden; el primero es responsable del servicio e insumos',

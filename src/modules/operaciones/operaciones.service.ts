@@ -193,7 +193,10 @@ export class OperacionesService {
     if (params?.bahiaNombre?.trim()) extra.push({ bahia: { nombre: igual(params.bahiaNombre) } });
     if (params?.clienteNombre?.trim()) extra.push({ bahia: { agencia: { cliente: { nombre: igual(params.clienteNombre) } } } });
     const operadorNombre = whereBusqueda(['operador.name', 'operador.lastname'], params?.operadorNombre);
-    if (operadorNombre) extra.push(operadorNombre);
+    const equipoNombre = whereBusqueda(['name', 'lastname'], params?.operadorNombre);
+    if (operadorNombre && equipoNombre) {
+      extra.push({ OR: [operadorNombre, { operadoresAsignados: { some: { operador: equipoNombre } } }] });
+    }
     // Un lavador ya está limitado a sus propios servicios: no puede pedir los de otro operador.
     const operadorFiltro = operadorPropioId || params?.operadorId;
     if (operadorFiltro) {

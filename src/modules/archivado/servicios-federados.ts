@@ -263,13 +263,23 @@ export class ServiciosFederados {
   // ── Qué filas archivadas cumplen un filtro ────────────────────────────────────────────────────────
 
   /** Convierte las relaciones del filtro (`bahia: { agencia: … }`, `catalogo: …`) en condiciones sobre columnas de la fila archivada. */
-  private async resolverRelaciones(cfg: ModeloFederado, where: Where): Promise<Where> {
+  private async resolverRelaciones(cfg: ModeloFederado, where: Where, ventana?: { desde?: Date; hasta?: Date } | null): Promise<Where> {
     const salida: Where = {};
     for (const [clave, cond] of Object.entries(where)) {
       if (cond === undefined) continue;
       if (clave === 'AND' || clave === 'OR' || clave === 'NOT') {
         const lista = Array.isArray(cond) ? cond : [cond];
-        salida[clave] = await Promise.all(lista.map((w: Where) => this.resolverRelaciones(cfg, w)));
+        salida[clave] = await Promise.all(lista.map((w: Where) => this.resolverRelaciones(cfg, w, ventana)));
+        continue;
+      }
+      // «Tiene algún hijo con…» (p. ej. servicios donde el pulidor está asignado): se resuelve a los ids de los padres archivados.
+      const hija = cfg.relaciones[clave];
+      if (hija?.tipo === 'muchos' && cond && typeof cond === 'object' && (cond as Where).some && typeof (cond as Where).some === 'object') {
+        const sub = (cond as Where).some as Where;
+        const simples = Object.values(sub).every((v) => typeof v === 'string' || typeof v === 'number');
+        if (!simples) throw new Error(`Filtro por ${clave} no soportado para el archivo.`);
+        const ids = await this.historico!.idsDePadresPorHijo({ tabla: cfg.tabla, hijo: hija.hijo, desde: ventana?.desde, hasta: ventana?.hasta, filtros: sub as never });
+        salida.AND = [...((salida.AND as Where[] | undefined) ?? []), { id: { in: ids } }];
         continue;
       }
       const rel = cfg.filtrosRelacion[clave];
@@ -382,7 +392,7 @@ export class ServiciosFederados {
     if (this.soloEstadosVivos(cfg, where)) return [];
     const ventana = this.ventanaDe(cfg, where);
     if (!(await this.historico.hayDatosArchivados([cfg.tabla], ventana?.desde, ventana?.hasta))) return [];
-    const resuelto = await this.resolverRelaciones(cfg, where);
+    const resuelto = await this.resolverRelaciones(cfg, where, ventana);
     const { filtros, grupos, exacta } = this.aTerminos(cfg, resuelto, ventana);
     // Con orden por la fecha del evento y el filtro entero traducido, basta leer las primeras filas del archivo.
     const limitar = exacta && orden && orden.columna === cfg.evento;
