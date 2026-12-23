@@ -826,7 +826,7 @@ export class InventarioService {
     }
 
     const { id, ...data } = dto;
-    return (this.prisma.insumo as any).update({
+    const actualizado = await (this.prisma.insumo as any).update({
       where: { id },
       data,
       include: {
@@ -834,6 +834,21 @@ export class InventarioService {
         unidadMedida: true,
       },
     });
+
+    // Los mínimos por ubicación se copian del catálogo al crear la fila de stock: se mantienen al día.
+    if (dto.stockMinimoAgencia !== undefined) {
+      await this.prisma.stockUbicacion.updateMany({
+        where: { insumoId: id, tipoUbicacion: { in: ['AGENCIA', 'PULIDOR_MOVIL', 'PULIDOR_FIJO'] as any } },
+        data: { cantidadMinima: Number(dto.stockMinimoAgencia) },
+      });
+    }
+    if (dto.stockMinimoBodega !== undefined) {
+      await this.prisma.stockUbicacion.updateMany({
+        where: { insumoId: id, tipoUbicacion: 'BODEGA_CENTRAL' as any },
+        data: { cantidadMinima: Number(dto.stockMinimoBodega) },
+      });
+    }
+    return actualizado;
   }
 
   // ============================================================
@@ -1446,12 +1461,9 @@ export class InventarioService {
         const transito = enTransito.get(`${ag.id}_${ins.id}`);
         const cNeto = Number(ins.contenidoNeto) || 1;
         const isLiquidOrPowder = ins.unidadMedida?.simbolo === 'ml' || ins.unidadMedida?.simbolo === 'g';
-        const rawMinimo = Number(ins.stockMinimoAgencia) || 2;
-        const minimo = isLiquidOrPowder && cNeto > 1 && rawMinimo < cNeto
-          ? rawMinimo * cNeto
-          : rawMinimo;
-        const rawOptimo = Number(ins.stockOptimoAgencia) || 5;
-        const optimo = Math.max(isLiquidOrPowder && cNeto > 1 && rawOptimo < cNeto ? rawOptimo * cNeto : rawOptimo, minimo);
+        // Mínimo y óptimo ya se guardan en la unidad base (ml/g/und): no se vuelven a multiplicar por el contenido.
+        const minimo = Number(ins.stockMinimoAgencia) || 2;
+        const optimo = Math.max(Number(ins.stockOptimoAgencia) || 5, minimo);
         let estado: 'Óptimo' | 'Bajo' | 'Crítico' | 'Sin Stock' = 'Óptimo';
 
         if (actual <= 0) {
@@ -2380,12 +2392,8 @@ export class InventarioService {
         const unidadesActuales = Math.floor(actual / cNeto + 1e-9);
         const transito = enTransito.get(`${pul.id}_${ins.id}`);
         const isLiquidOrPowder = ins.unidadMedida?.simbolo === 'ml' || ins.unidadMedida?.simbolo === 'g';
-        const rawMinimo = Number(ins.stockMinimoAgencia) || 1;
-        const minimo = isLiquidOrPowder && cNeto > 1 && rawMinimo < cNeto
-          ? rawMinimo * cNeto
-          : rawMinimo;
-        const rawOptimo = Number(ins.stockOptimoAgencia) || 5;
-        const optimo = Math.max(isLiquidOrPowder && cNeto > 1 && rawOptimo < cNeto ? rawOptimo * cNeto : rawOptimo, minimo);
+        const minimo = Number(ins.stockMinimoAgencia) || 1;
+        const optimo = Math.max(Number(ins.stockOptimoAgencia) || 5, minimo);
         let estado: 'Óptimo' | 'Bajo' | 'Crítico' | 'Sin Stock' = 'Óptimo';
 
         if (actual <= 0) {
@@ -6488,10 +6496,8 @@ export class InventarioService {
       const stockActual = stockPorInsumo.get(insumo.id) ?? 0;
       const cNeto = Number(insumo.contenidoNeto) || 1;
       const isLiquidOrPowder = insumo.unidadMedida?.simbolo === 'ml' || insumo.unidadMedida?.simbolo === 'g';
-      let rawStockMin = stockMinimoPorInsumo.get(insumo.id) ?? Number(insumo.stockMinimoAgencia ?? 2);
-      const stockMinimo = isLiquidOrPowder && cNeto > 1 && rawStockMin < cNeto
-        ? rawStockMin * cNeto
-        : rawStockMin;
+      // La fuente de verdad es el catálogo (se edita ahí); la fila de stock puede quedar desactualizada.
+      const stockMinimo = Number(insumo.stockMinimoAgencia ?? stockMinimoPorInsumo.get(insumo.id) ?? 2);
       const unidad = insumo.unidadMedida?.simbolo || 'u';
       // Validación contra servicios de la sucursal: si ninguna receta lo usa → No necesario
       // (sigue visible si ya fue enviado / tiene stock en sede)
@@ -6767,7 +6773,7 @@ export class InventarioService {
 
     const insumosResultado = Array.from(insumosMap.values()).map(({ insumo, servicios, consumoMaximo }) => {
       const stockActual = stockPorInsumo.get(insumo.id) ?? 0;
-      const stockMinimo = stockMinimoPorInsumo.get(insumo.id) ?? Number(insumo.stockMinimoAgencia ?? 1);
+      const stockMinimo = Number(insumo.stockMinimoAgencia ?? stockMinimoPorInsumo.get(insumo.id) ?? 1);
       const unidad = insumo.unidadMedida?.simbolo || 'u';
       const tieneServicios = servicios.length > 0;
 
