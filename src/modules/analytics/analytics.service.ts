@@ -587,9 +587,35 @@ export class AnalyticsService {
       this.prisma.movimientoInventario.findMany({ where: { estadoDespacho: 'EN_TRANSITO' }, select: { detalles: { select: { cantidadEnviada: true } } } }),
     ]);
 
-    const ingresoHoy = Number(ingresoPeriodoAgg._sum.precio || 0);
-    const ingresoMes = Number(ingresoMesAgg._sum.precio || 0);
-    const ingresoMesAnterior = Number(ingresoMesAnteriorAgg._sum.precio || 0);
+    // Las OT especiales (tabla propia) completadas también son ingreso: se suman a los de lavado.
+    const filtroCat = typeof categoriaServicio === 'string' ? { categoria: categoriaServicio } : (categoriaServicio ?? {});
+    const incluirEspeciales = !filtroCat.categoria || filtroCat.categoria === 'ESPECIAL';
+    const nombresEspeciales = incluirEspeciales && filtroCat.ids?.length
+      ? (await this.prisma.catalogoServicio.findMany({ where: { id: { in: filtroCat.ids } }, select: { nombre: true } })).map((c) => c.nombre)
+      : [];
+    const seBase: any = {
+      deletedAt: null,
+      estado: { in: ['Completado', 'COMPLETADO', 'Finalizado', 'FINALIZADO'] },
+      ...(hayFiltro ? { agencia: filtro } : {}),
+      ...this.wherePulidor(pulidorId),
+      ...(nombresEspeciales.length ? { tipoServicio: { in: nombresEspeciales } } : {}),
+    };
+    const [seIngresoPeriodo, seIngresoMes, seIngresoAnt, seCompMes, especialesPeriodo] = incluirEspeciales
+      ? await Promise.all([
+          this.federados.aggregate('servicioEspecial', { _sum: { precio: true }, where: { ...seBase, createdAt: { gte: startOfDay, lte: endOfDay } } }),
+          this.federados.aggregate('servicioEspecial', { _sum: { precio: true }, where: { ...seBase, createdAt: { gte: inicioMes, lte: endOfDay } } }),
+          this.federados.aggregate('servicioEspecial', { _sum: { precio: true }, where: { ...seBase, createdAt: { gte: inicioMesAnterior, lt: inicioMes } } }),
+          this.federados.count('servicioEspecial', { where: { ...seBase, createdAt: { gte: inicioMes, lte: endOfDay } } }),
+          this.federados.findMany('servicioEspecial', {
+            where: { ...seBase, createdAt: { gte: startOfDay, lte: endOfDay } },
+            select: { precio: true, tipoServicio: true, tiempoEfectivoSeg: true, agencia: { select: { nombre: true } } },
+          }),
+        ])
+      : [{ _sum: { precio: null } }, { _sum: { precio: null } }, { _sum: { precio: null } }, 0, [] as any[]];
+
+    const ingresoHoy = Number(ingresoPeriodoAgg._sum.precio || 0) + Number(seIngresoPeriodo._sum.precio || 0);
+    const ingresoMes = Number(ingresoMesAgg._sum.precio || 0) + Number(seIngresoMes._sum.precio || 0);
+    const ingresoMesAnterior = Number(ingresoMesAnteriorAgg._sum.precio || 0) + Number(seIngresoAnt._sum.precio || 0);
     const variacionMesPct = ingresoMesAnterior > 0
       ? Number((((ingresoMes - ingresoMesAnterior) / ingresoMesAnterior) * 100).toFixed(1))
       : null;
@@ -659,6 +685,18 @@ export class AnalyticsService {
         const reg = (agenciaStats[claveEntidad] ??= { ingresos: 0, unidadesInsumos: 0, costoInsumos: 0, costoIncidentes: 0, costoMantenimientos: 0, cantidad: 0, tiempoTotalMin: 0, finalizados: 0 });
         reg.costoMantenimientos += Number(mant.costoTotal || 0);
       }
+    }
+
+    for (const e of especialesPeriodo) {
+      const nombre = e.tipoServicio || 'Servicio especial';
+      mixEspeciales[nombre] = (mixEspeciales[nombre] || 0) + 1;
+      montoEspeciales[nombre] = (montoEspeciales[nombre] || 0) + Number(e.precio || 0);
+      if (e.tiempoEfectivoSeg) { tiempoTotalMin += e.tiempoEfectivoSeg / 60; serviciosConTiempo++; }
+      const clave = esAlcanceAgencia ? 'Servicios especiales' : (e.agencia?.nombre || 'Sin agencia');
+      const reg = (agenciaStats[clave] ??= { ingresos: 0, unidadesInsumos: 0, costoInsumos: 0, costoIncidentes: 0, costoMantenimientos: 0, cantidad: 0, tiempoTotalMin: 0, finalizados: 0 });
+      reg.ingresos += Number(e.precio || 0);
+      reg.cantidad += 1;
+      if (e.tiempoEfectivoSeg) { reg.finalizados += 1; reg.tiempoTotalMin += e.tiempoEfectivoSeg / 60; }
     }
 
     const tiempoPromedioServicioMin = serviciosConTiempo > 0 ? Math.round(tiempoTotalMin / serviciosConTiempo) : 0;
@@ -754,9 +792,9 @@ export class AnalyticsService {
         ingresoMes: Number(ingresoMes.toFixed(2)),
         ingresoMesAnterior: Number(ingresoMesAnterior.toFixed(2)),
         variacionMesPct,
-        ticketPromedioHoy: completadosPeriodo > 0 ? Number((ingresoHoy / completadosPeriodo).toFixed(2)) : 0,
-        serviciosCompletadosHoy: completadosPeriodo,
-        serviciosCompletadosMes: completadosMes,
+        ticketPromedioHoy: (completadosPeriodo + especialesPeriodo.length) > 0 ? Number((ingresoHoy / (completadosPeriodo + especialesPeriodo.length)).toFixed(2)) : 0,
+        serviciosCompletadosHoy: completadosPeriodo + especialesPeriodo.length,
+        serviciosCompletadosMes: completadosMes + seCompMes,
         tiempoPromedioServicioMin,
         costoReparaciones30d: Number(costoReparacionesTotal.toFixed(2)),
         unidadesInventario: Number(unidadesInventario.toFixed(2)),
@@ -1159,6 +1197,29 @@ this.federados.count('servicioLavado', {
       }),
     ]);
 
+    // Las OT especiales viven en su propia tabla: sin esto el panel «Todos los servicios» solo contaba lavados.
+    const incluirEspeciales = !dto?.categoriaServicio || dto.categoriaServicio === 'ESPECIAL';
+    let especialesPeriodo: Array<{ estado: string; tipoServicio: string | null; tiempoEfectivoSeg: number | null; createdAt: Date; fechaInicio: Date | null }> = [];
+    if (incluirEspeciales) {
+      const nombresServicios = dto?.servicioIds?.length
+        ? (await this.prisma.catalogoServicio.findMany({ where: { id: { in: dto.servicioIds } }, select: { nombre: true } })).map((c) => c.nombre)
+        : [];
+      especialesPeriodo = await this.federados.findMany('servicioEspecial', {
+        where: {
+          deletedAt: null,
+          createdAt: { gte: startOfDay, lte: endOfDay },
+          ...(hayFiltro ? { agencia: filtro } : {}),
+          ...this.wherePulidor(dto?.pulidorId),
+          ...(nombresServicios.length ? { tipoServicio: { in: nombresServicios } } : {}),
+        },
+        select: { estado: true, tipoServicio: true, tiempoEfectivoSeg: true, createdAt: true, fechaInicio: true },
+      });
+    }
+    const ESTADO_ESPECIAL: Record<string, string> = {
+      PENDIENTE: 'EN_ESPERA', EN_PROCESO: 'EN_PROCESO', 'EN PROCESO': 'EN_PROCESO',
+      COMPLETADO: 'FINALIZADO', FINALIZADO: 'FINALIZADO', CANCELADO: 'CANCELADO',
+    };
+
     const estadosCount: Record<string, number> = { EN_ESPERA: 0, EN_PROCESO: 0, FINALIZADO: 0, CANCELADO: 0 };
     let tiempoTotalMinutos = 0, serviciosFinalizadosConTiempo = 0, costoTotalQuimicosUSD = 0;
     // Cumplimiento de tiempos (SLA): se compara el tiempo real contra el estimado del catálogo.
@@ -1205,6 +1266,18 @@ this.federados.count('servicioLavado', {
           bahiasStats[entidadId].finalizados++;
           bahiasStats[entidadId].tiempoTotalMin += duracionMin;
         }
+      }
+    }
+
+    for (const e of especialesPeriodo) {
+      const estado = ESTADO_ESPECIAL[String(e.estado).trim().toUpperCase()] ?? 'EN_ESPERA';
+      estadosCount[estado] = (estadosCount[estado] || 0) + 1;
+      const hora = `${new Date(e.fechaInicio || e.createdAt).getHours().toString().padStart(2, '0')}:00`;
+      flujoHorario[hora] = (flujoHorario[hora] || 0) + 1;
+      if (e.tipoServicio) mixEspeciales[e.tipoServicio] = (mixEspeciales[e.tipoServicio] || 0) + 1;
+      if (estado === 'FINALIZADO' && e.tiempoEfectivoSeg) {
+        tiempoTotalMinutos += Math.round(e.tiempoEfectivoSeg / 60);
+        serviciosFinalizadosConTiempo++;
       }
     }
 
@@ -1265,7 +1338,7 @@ this.federados.count('servicioLavado', {
       fechaConsultada: startOfDay.toISOString().split('T')[0],
       isSupervisorView,
       kpis: {
-        totalLavadosHoy, lavadosFinalizados: estadosCount['FINALIZADO'] || 0, lavadosEnProceso: estadosCount['EN_PROCESO'] || 0,
+        totalLavadosHoy: totalLavadosHoy + especialesPeriodo.length, lavadosFinalizados: estadosCount['FINALIZADO'] || 0, lavadosEnProceso: estadosCount['EN_PROCESO'] || 0,
         lavadosEnEspera: estadosCount['EN_ESPERA'] || 0, lavadosCancelados: estadosCount['CANCELADO'] || 0,
         cumplimientoSlaPct: slaTotal > 0 ? Math.round((slaCumplen / slaTotal) * 100) : null,
         desviacionPromedioMin: slaTotal > 0 ? Math.round(desviacionTotalMin / slaTotal) : null,
