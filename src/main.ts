@@ -1,3 +1,4 @@
+import './common/config/zona-horaria.js';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Logger } from '@nestjs/common';
