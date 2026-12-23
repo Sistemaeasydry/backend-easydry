@@ -1039,7 +1039,11 @@ export class SyncService {
               version: existing.version + 1,
               syncedAt: now,
             };
-            if (mutData.estado) updateData.estado = mutData.estado;
+            // Un paquete retrasado no puede reabrir un servicio que ya se cerró (misma regla que en los servicios generales).
+            const estadoExistente = String(existing.estado || '').toLowerCase();
+            const estadoEntrante = String(mutData.estado || '').toLowerCase();
+            const yaCerrado = estadoExistente === 'completado' || estadoExistente === 'cancelado';
+            if (mutData.estado && !(yaCerrado && estadoEntrante !== estadoExistente)) updateData.estado = mutData.estado;
             // La hora de inicio se fija una sola vez (la primera que llegue: API o cola offline).
             if (mutData.fechaInicio && !existing.fechaInicio)
               updateData.fechaInicio = new Date(mutData.fechaInicio);
@@ -1047,7 +1051,16 @@ export class SyncService {
               updateData.fechaFin = new Date(mutData.fechaFin);
             else if (/^complet/i.test(String(mutData.estado || '')) && !existing.fechaFin)
               updateData.fechaFin = now;
-            if (mutData.evidencias) updateData.evidencias = mutData.evidencias;
+            // Las evidencias se SUMAN a las del servidor: reemplazarlas borraba las que ya llegaron por la subida de archivos.
+            if (Array.isArray(mutData.evidencias)) {
+              const previas: any[] = Array.isArray(existing.evidencias) ? (existing.evidencias as any[]) : [];
+              const urls = new Set(previas.map((e) => String(e?.url || '')));
+              const nuevas = (mutData.evidencias as any[]).filter((e) => {
+                const url = String(e?.url || '');
+                return /^https?:/i.test(url) && !urls.has(url);
+              });
+              if (nuevas.length > 0) updateData.evidencias = [...previas, ...nuevas];
+            }
             if (mutData.calificacionCalidad !== undefined)
               updateData.calificacionCalidad = Number(
                 mutData.calificacionCalidad,
@@ -1106,9 +1119,12 @@ export class SyncService {
         const intentos = Number(mut.attempts || mut.data?.attempts || 1);
         // Sin permiso no se arregla reintentando: va a la bandeja de errores con su motivo, y la app lo muestra como fallido.
         const sinPermiso = err instanceof SinPermisoMutacionException;
+        // «No encontrado» casi siempre es un orden de llegada (el CREATE de ese servicio aún no se aplicó): se reintenta con
+        // paciencia en vez de aislarlo a los 5 intentos, o la finalización de un servicio válido se perdía para siempre.
+        const faltaElPadre = err instanceof NotFoundException || /no encontrado/i.test(String(err.message || ''));
         const isPoisonPill =
           sinPermiso ||
-          intentos >= 5 ||
+          intentos >= (faltaElPadre ? 30 : 5) ||
           err.message?.includes('no existe') ||
           err.message?.includes('inválido');
 
