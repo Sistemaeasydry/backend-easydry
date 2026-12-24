@@ -338,7 +338,7 @@ export class AnalyticsService {
     // Filtro por tipo de servicio (generales / especiales), combinable con todo lo anterior.
     Object.assign(where, this.filtroCategoria(this.servFiltro(dto)));
 
-    const servicios = await this.federados.findMany('servicioLavado', {
+    const lavados = await this.federados.findMany('servicioLavado', {
       where,
       select: {
         horaIngreso: true, horaInicio: true, horaSalida: true, precio: true,
@@ -346,6 +346,36 @@ export class AnalyticsService {
         bahia: { select: { nombre: true, agencia: { select: { id: true, nombre: true, region: true, regionRel: { select: { nombre: true } } } } } },
       },
     });
+
+    // Los servicios especiales viven en su propia tabla: sin sumarlos, el gráfico salía vacío cuando solo había especiales.
+    const incluirEspeciales = !dto?.categoriaServicio || dto.categoriaServicio === 'ESPECIAL';
+    let especiales: typeof lavados = [];
+    if (incluirEspeciales) {
+      const nombresServicios = dto?.servicioIds?.length
+        ? (await this.prisma.catalogoServicio.findMany({ where: { id: { in: dto.servicioIds } }, select: { nombre: true } })).map((c) => c.nombre)
+        : [];
+      const filas = await this.federados.findMany('servicioEspecial', {
+        where: {
+          deletedAt: null,
+          estado: { in: ['Completado', 'Finalizado'] },
+          createdAt: { gte: desde, lte: hasta },
+          ...(hayFiltro ? { agencia: filtro } : {}),
+          ...this.wherePulidor(dto?.pulidorId),
+          ...(nombresServicios.length ? { tipoServicio: { in: nombresServicios } } : {}),
+        },
+        select: {
+          createdAt: true, fechaInicio: true, fechaFin: true, precio: true,
+          operador: { select: { name: true, lastname: true } },
+          agencia: { select: { id: true, nombre: true, region: true, regionRel: { select: { nombre: true } } } },
+        },
+      });
+      especiales = filas.map((e: any) => ({
+        horaIngreso: e.createdAt, horaInicio: e.fechaInicio, horaSalida: e.fechaFin, precio: e.precio,
+        operador: e.operador,
+        bahia: { nombre: 'Servicios especiales', agencia: e.agencia },
+      })) as typeof lavados;
+    }
+    const servicios = [...lavados, ...especiales];
 
     const alcance = resolverAlcance(user);
     const esAlcanceAgencia = alcance.tipo === 'AGENCIA' || !!dto?.agenciaId || !!(filtro as any)?.id;
