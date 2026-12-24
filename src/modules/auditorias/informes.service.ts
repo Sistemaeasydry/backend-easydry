@@ -192,6 +192,7 @@ export class InformesInspeccionService {
     if (dto.inspectorId) filtros.inspectorId = dto.inspectorId;
     if (dto.estado) filtros.estado = dto.estado;
     if (dto.calificacion) filtros.calificacion = dto.calificacion;
+    if (dto.aprobado) filtros.aprobadoEn = { not: null };
     if (dto.desde || dto.hasta) {
       filtros.fecha = { ...(dto.desde ? { gte: fechaDia(dto.desde) } : {}), ...(dto.hasta ? { lte: fechaDia(dto.hasta) } : {}) };
     }
@@ -299,6 +300,7 @@ export class InformesInspeccionService {
     ]);
 
     const porAprobar = await this.prisma.informeInspeccion.count({ where: combinarWhere(visible, { estado: 'GUARDADO', aprobadoEn: null }) as Prisma.InformeInspeccionWhereInput });
+    const aprobados = await this.prisma.informeInspeccion.count({ where: combinarWhere(visible, { aprobadoEn: { not: null } }) as Prisma.InformeInspeccionWhereInput });
     const conteo = (estado: string) => porEstado.find((e) => e.estado === estado)?._count._all ?? 0;
     const agenciasIds = [...new Set(porAgenciaCalif.map((r) => r.agenciaId))];
     const agencias = agenciasIds.length
@@ -327,6 +329,7 @@ export class InformesInspeccionService {
       borradores: conteo('BORRADOR'),
       guardados: conteo('GUARDADO'),
       porAprobar,
+      aprobados,
       planesPendientes: planesAbiertos,
       porEstado: porEstado.map((e) => ({ estado: e.estado, total: e._count._all })),
       porCalificacion: CALIFICACIONES.map((c) => ({ calificacion: c, total: porCalificacion.find((r) => r.calificacion === c)?._count._all ?? 0 })),
@@ -805,9 +808,13 @@ export class InformesInspeccionService {
       requiereSello: !!this.selloDeAgencia(informe),
       firmadas: (informe.firmas ?? []).filter((f: any) => f.imagen && f.vigente !== false).map((f: any) => f.tipo),
     });
+    // Un borrador guarda lo que haya, aunque falte el título; para el guardado definitivo todo lo necesita.
+    informe.novedades.forEach((x: any, i: number) => { if (!texto(x.titulo)) faltan.push(`el título de la novedad ${i + 1}`); });
+    (informe.actividades ?? []).forEach((x: any, i: number) => { if (!texto(x.nombre)) faltan.push(`el nombre de la actividad ${i + 1}`); });
     // Todo plan de acción genera una tarea: sin responsable y fecha no hay a quién exigirle ni cuándo.
     (informe.planes ?? []).forEach((p: any, i: number) => {
       const n = `el plan de acción ${i + 1}`;
+      if (!texto(p.problema)) faltan.push(`${n}: el problema`);
       if (!p.responsableId) faltan.push(`${n}: a quién se le asigna`);
       if (!p.fechaCompromiso) faltan.push(`${n}: la fecha límite`);
       if (p.categoria === 'MANTENIMIENTO' && !(p.maquinariaIds ?? []).length) faltan.push(`${n}: las máquinas del mantenimiento`);
@@ -817,7 +824,7 @@ export class InformesInspeccionService {
     // no es válido (inactivo, fuera de tu alcance) el informe no se guarda y se avisa antes de tocar nada.
     const conResponsable = (informe.planes ?? []).filter((p: any) => p.responsableId);
     for (const responsableId of new Set(conResponsable.map((p: any) => p.responsableId as string))) {
-      await this.tareas?.validarResponsable(user, responsableId);
+      await this.tareas?.validarResponsableDePlan(user, responsableId);
     }
     const fotosDePlan = new Map<string, Awaited<ReturnType<TareasService['prepararFotosDeInforme']>>>();
     for (const p of conResponsable) {

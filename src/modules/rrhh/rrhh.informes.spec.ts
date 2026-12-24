@@ -155,4 +155,30 @@ Sin descripción`);
     expect(plan.estado).toBe('EN_PROCESO');
     expect(plan.completadoEn).toBeNull();
   });
+
+  it('quien hace el informe se asigna un plan: al completar la tarea queda finalizada y el plan completado', async () => {
+    const x = await informeListo([{ problema: 'Pendiente propio', responsableId: ids.supervisor }]);
+    await informes.guardar(x.id, actores.supervisor);
+    const tarea = await env.prisma.tareaRrhh.findFirstOrThrow({ where: { informeId: x.id } });
+    expect([tarea.asignadoAId, tarea.asignadoPorId]).toEqual([ids.supervisor, ids.supervisor]);
+    const hecha = await tareas.completar({ id: tarea.id, respuesta: 'Hecho', adjuntos: [{ url: `rrhh/tareas/${ids.supervisor}/foto.jpg`, nombre: 'foto.jpg' }] } as never, actores.supervisor);
+    expect(hecha.estado).toBe('REVISADA');
+    expect((await informes.detail(x.id, actores.supervisor)).planes[0].estado).toBe('COMPLETADO');
+  });
+
+  it('sin permiso de asignar tareas solo se puede asignar el plan a uno mismo', async () => {
+    const sinPermiso = { ...actores.supervisor, roleDetails: { ...actores.supervisor.roleDetails, capacidades: actores.supervisor.roleDetails.capacidades.filter((c: string) => !c.startsWith('rrhh.tareas.asignar')) } };
+    await expect(tareas.validarResponsableDePlan(sinPermiso, ids.lavador)).rejects.toThrow(/a ti mismo/);
+    await expect(tareas.validarResponsableDePlan(sinPermiso, ids.supervisor)).resolves.toBeTruthy();
+    await expect(tareas.validarResponsable(sinPermiso, ids.supervisor)).rejects.toThrow(/No puedes asignarte/);
+  });
+
+  it('un borrador guarda lo que aún no tiene título, pero no se puede guardar de forma definitiva así', async () => {
+    const creado = await informes.create({ ...contenido([{ problema: '', responsableId: ids.lavador }]), novedades: [{ titulo: '', descripcion: 'Solo la descripción' }], actividades: [{ nombre: '', descripcion: 'A medias' }] } as never, actores.supervisor);
+    env.rastrear('InformeInspeccion', creado.id);
+    expect(creado.novedades[0].descripcion).toBe('Solo la descripción');
+    expect(creado.actividades[0].descripcion).toBe('A medias');
+    expect(creado.planes).toHaveLength(1);
+    await expect(informes.guardar(creado.id, actores.supervisor)).rejects.toThrow(/título de la novedad 1.*nombre de la actividad 1.*plan de acción 1: el problema/);
+  });
 });

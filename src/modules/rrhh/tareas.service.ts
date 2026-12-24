@@ -89,6 +89,8 @@ export class TareasService {
     const yo = String(user.id);
     // Quien asignó una tarea normal la reasigna (el permiso de reasignar lo exige la ruta). En las de informe: el primer responsable con su casilla, o quien creó el informe si el responsable ya no está activo.
     if (!t.informeId) return this.puedeGestionar(user, t);
+    // Quien se quedó con un plan sin poder asignar tareas tampoco puede pasárselo después a otra persona.
+    if (t.asignadoPorId === yo && t.asignadoAId === yo && !tienePermiso(user, 'rrhh.tareas.asignar')) return false;
     if (this.raizDeReasignacion(t) === yo && tienePermiso(user, 'rrhh.tareas.reasignar.informe')) return true;
     return this.puedeGestionar(user, t) && t.asignadoA.estado !== 1;
   }
@@ -117,13 +119,28 @@ export class TareasService {
   /** Valida a quién se asigna: activo, puede recibir tareas, está a mi alcance (o yo al suyo) y no es la misma persona. */
   async validarResponsable(user: any, asignadoAId: string) {
     if (asignadoAId === String(user.id)) throw new BadRequestException('No puedes asignarte una tarea a ti mismo.');
+    return this.personaQueRecibe(user, asignadoAId);
+  }
+
+  /**
+   * El responsable de un plan de acción: además de las reglas normales, quien hace el informe puede quedarse con el plan (es la única
+   * forma de asignarse una tarea). Para dárselo a otra persona necesita el permiso de asignar tareas.
+   */
+  async validarResponsableDePlan(user: any, asignadoAId: string) {
+    if (asignadoAId !== String(user.id) && !tienePermiso(user, 'rrhh.tareas.asignar')) {
+      throw new ForbiddenException('Tu rol solo permite asignarte los planes a ti mismo.');
+    }
+    return this.personaQueRecibe(user, asignadoAId);
+  }
+
+  private async personaQueRecibe(user: any, asignadoAId: string) {
     const persona = await this.prisma.user.findUnique({
       where: { id: asignadoAId },
       select: { id: true, estado: true, name: true, lastname: true, role: { select: { namerol: true, ambito: true, capacidades: true } }, ...AMBITO_PERSONA },
     });
     if (!persona || persona.estado !== 1) throw new BadRequestException('La persona elegida no existe o está inactiva.');
     if (!persona.role?.capacidades?.includes('rrhh.tareas.propias')) throw new BadRequestException('Esa persona no recibe tareas de RRHH.');
-    if (!this.puedeAsignarA(user, persona)) throw new ForbiddenException('Esa persona está fuera de tu alcance.');
+    if (asignadoAId !== String(user.id) && !this.puedeAsignarA(user, persona)) throw new ForbiddenException('Esa persona está fuera de tu alcance.');
     return persona;
   }
 
@@ -354,7 +371,8 @@ export class TareasService {
     const db = tx ?? this.prisma;
     const existente = await db.tareaRrhh.findUnique({ where: { planId: datos.planId }, select: { id: true } });
     if (existente) return existente;
-    const persona = await this.validarResponsable(user, datos.asignadoAId);
+    // El permiso para dárselo a otro ya lo revisó el informe al guardarse (validarResponsableDePlan).
+    const persona = await this.personaQueRecibe(user, datos.asignadoAId);
     const tarea = await db.tareaRrhh.create({
       data: {
         titulo: (datos.titulo || datos.descripcion).trim().slice(0, 150) || 'Tarea de informe',
@@ -398,12 +416,22 @@ ${(datos.descripcion || datos.titulo).trim()}${datos.maquinas?.length ? `\nMáqu
     const adjuntos = await this.prepararAdjuntos(dto.adjuntos, String(user.id), 'RESPUESTA');
     if (adjuntos.length === 0) throw new BadRequestException('Adjunta al menos una evidencia.');
 
+    // Una tarea que uno mismo se asignó (desde un plan de informe) queda finalizada al completarla: no hay quién más la revise.
+    const propia = t.asignadoPorId === t.asignadoAId;
+    const ahora = new Date();
     await this.prisma.tareaRrhh.update({
       where: { id: t.id },
-      data: { estado: 'COMPLETADA', respuesta, completadaEn: new Date(), adjuntos: { create: adjuntos }, historial: { create: { accion: 'COMPLETADA', actorId: String(user.id), detalle: null } } },
+      data: {
+        estado: propia ? 'REVISADA' : 'COMPLETADA',
+        respuesta,
+        completadaEn: ahora,
+        ...(propia ? { revisadaEn: ahora, revisadaPorId: String(user.id) } : {}),
+        adjuntos: { create: adjuntos },
+        historial: { create: { accion: 'COMPLETADA', actorId: String(user.id), detalle: null } },
+      },
     });
     await this.sincronizarPlan(t.planId, 'COMPLETADO', user, t.titulo);
-    await this.avisar([t.asignadoPorId], 'Tarea completada', `${nombreDe(t.asignadoA)} completó «${t.titulo}». Revísala.`, t, 'TAREA_COMPLETADA');
+    if (!propia) await this.avisar([t.asignadoPorId], 'Tarea completada', `${nombreDe(t.asignadoA)} completó «${t.titulo}». Revísala.`, t, 'TAREA_COMPLETADA');
     return this.presentarUna(t.id, user);
   }
 

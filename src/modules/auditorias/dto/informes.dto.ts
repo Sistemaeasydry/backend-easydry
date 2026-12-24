@@ -7,7 +7,6 @@ import {
   IsBoolean,
   IsDateString,
   IsIn,
-  IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
@@ -34,6 +33,8 @@ export class ListInformesDto extends PaginacionOpcionalDto {
   @IsOptional() @IsIn(ESTADOS_INFORME) estado?: string;
   @ApiPropertyOptional({ enum: CALIFICACIONES as unknown as string[], description: 'Filtrar por calificación' })
   @IsOptional() @IsIn(CALIFICACIONES) calificacion?: string;
+  @ApiPropertyOptional({ description: 'Solo los informes ya aprobados' })
+  @IsOptional() @IsBoolean() aprobado?: boolean;
   @ApiPropertyOptional({ description: 'Destinatario (PARA): cada palabra debe aparecer en su nombre' })
   @IsOptional() @IsString() @MaxLength(120) destinatario?: string;
   @ApiPropertyOptional({ description: 'Asunto: cada palabra debe aparecer en el asunto' })
@@ -52,8 +53,9 @@ export class IdInformeDto {
 export class NovedadDto {
   @ApiPropertyOptional({ format: 'uuid', description: 'ID de la novedad existente (al actualizar)' })
   @IsOptional() @IsUUID() id?: string;
+  /** En un borrador puede ir vacío (se guarda lo que haya); el guardado definitivo lo exige. */
   @ApiProperty({ maxLength: 160 })
-  @IsString() @IsNotEmpty() @MaxLength(160) titulo!: string;
+  @IsString() @MaxLength(160) titulo!: string;
   @ApiPropertyOptional({ maxLength: TEXTO_LARGO })
   @IsOptional() @IsString() @MaxLength(TEXTO_LARGO) descripcion?: string;
   @ApiPropertyOptional({ enum: CATEGORIAS_NOVEDAD as unknown as string[] })
@@ -68,7 +70,7 @@ export class ActividadDto {
   @ApiPropertyOptional({ format: 'uuid', description: 'ID de la actividad existente (al actualizar)' })
   @IsOptional() @IsUUID() id?: string;
   @ApiProperty({ maxLength: 160 })
-  @IsString() @IsNotEmpty() @MaxLength(160) nombre!: string;
+  @IsString() @MaxLength(160) nombre!: string;
   @ApiPropertyOptional({ maxLength: TEXTO_LARGO })
   @IsOptional() @IsString() @MaxLength(TEXTO_LARGO) descripcion?: string;
   @ApiPropertyOptional({ type: [String], maxItems: 12, description: 'Claves de las fotos ya subidas (máx. 12)' })
@@ -79,7 +81,7 @@ export class PlanAccionDto {
   @ApiPropertyOptional({ format: 'uuid', description: 'ID del plan existente (al actualizar)' })
   @IsOptional() @IsUUID() id?: string;
   @ApiProperty({ maxLength: TEXTO_LARGO, description: 'Problema detectado' })
-  @IsString() @IsNotEmpty() @MaxLength(TEXTO_LARGO) problema!: string;
+  @IsString() @MaxLength(TEXTO_LARGO) problema!: string;
   @ApiPropertyOptional({ maxLength: TEXTO_LARGO })
   @IsOptional() @IsString() @MaxLength(TEXTO_LARGO) accionRequerida?: string;
   @ApiPropertyOptional({ type: [String], maxItems: 12, description: 'Claves de las fotos de evidencia de cumplimiento (máx. 12)' })
