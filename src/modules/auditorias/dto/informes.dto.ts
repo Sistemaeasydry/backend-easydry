@@ -33,6 +33,8 @@ export class ListInformesDto extends PaginacionOpcionalDto {
   @IsOptional() @IsIn(ESTADOS_INFORME) estado?: string;
   @ApiPropertyOptional({ enum: CALIFICACIONES as unknown as string[], description: 'Filtrar por calificación' })
   @IsOptional() @IsIn(CALIFICACIONES) calificacion?: string;
+  @ApiPropertyOptional({ enum: TIPOS_INSPECCION as unknown as string[], description: 'Filtrar por tipo de informe' })
+  @IsOptional() @IsIn(TIPOS_INSPECCION) tipoInspeccion?: string;
   @ApiPropertyOptional({ description: 'Solo los informes ya aprobados' })
   @IsOptional() @IsBoolean() aprobado?: boolean;
   @ApiPropertyOptional({ description: 'Destinatario (PARA): cada palabra debe aparecer en su nombre' })
@@ -75,6 +77,10 @@ export class ActividadDto {
   @IsOptional() @IsString() @MaxLength(TEXTO_LARGO) descripcion?: string;
   @ApiPropertyOptional({ type: [String], maxItems: 12, description: 'Claves de las fotos ya subidas (máx. 12)' })
   @IsOptional() @IsArray() @ArrayMaxSize(12) @IsString({ each: true }) @MaxLength(600, { each: true }) fotos?: string[];
+  @ApiPropertyOptional({ enum: ['GENERAL', 'MANTENIMIENTO'] })
+  @IsOptional() @IsIn(['GENERAL', 'MANTENIMIENTO']) categoria?: string;
+  @ApiPropertyOptional({ type: [String], maxItems: 30, description: 'Máquinas a las que se hizo mantenimiento' })
+  @IsOptional() @IsArray() @ArrayMaxSize(30) @IsUUID(undefined, { each: true }) maquinariaIds?: string[];
 }
 
 export class PlanAccionDto {

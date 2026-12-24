@@ -58,7 +58,7 @@ export function huellaContenido(i: any): string {
     calificacion: i.calificacion ?? '',
     jefePresente: i.jefeTallerPresente !== false,
     novedades: (i.novedades ?? []).map((n: any) => [n.titulo, n.descripcion, n.categoria, n.area, lista(n.fotos)]),
-    actividades: (i.actividades ?? []).map((a: any) => [a.nombre, a.descripcion, lista(a.fotos)]),
+    actividades: (i.actividades ?? []).map((a: any) => [a.nombre, a.descripcion, lista(a.fotos), ...(a.categoria === 'MANTENIMIENTO' ? [lista(a.maquinariaIds)] : [])]),
     planes: (i.planes ?? []).map((p: any) => [p.problema, p.accionRequerida, lista(p.evidenciaCumplimiento)]),
   };
   return createHash('sha256').update(JSON.stringify(base)).digest('hex');

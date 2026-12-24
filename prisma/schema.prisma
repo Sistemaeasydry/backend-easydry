@@ -1918,6 +1918,10 @@ model InformeActividad {
   resultado     String            @default("")
   observaciones String            @default("")
   fotos         String[]          @default([])
+  /// GENERAL | MANTENIMIENTO (el de mantenimiento indica las máquinas en `maquinariaIds`)
+  categoria     String            @default("GENERAL")
+  /// Máquinas a las que se les hizo mantenimiento (ids de `Maquinaria`).
+  maquinariaIds String[]          @default([])
   orden         Int               @default(0)
 
   @@index([informeId])

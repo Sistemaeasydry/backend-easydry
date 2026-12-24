@@ -133,9 +133,10 @@ Sin descripción`);
     expect(directa.asignadoA.id).toBe(admin.id);
   });
 
-  it('un plan sin responsable o sin fecha impide guardar el informe; uno de mantenimiento exige sus máquinas', async () => {
-    const x = await informeListo([{ problema: 'Sin responsable', accionRequerida: 'x' }, { problema: 'Sin fecha', responsableId: ids.lavador, fechaCompromiso: null }, { problema: 'Sin máquinas', responsableId: ids.lavador, categoria: 'MANTENIMIENTO' }]);
-    await expect(informes.guardar(x.id, actores.supervisor)).rejects.toThrow(/a quién se le asigna.*la fecha límite.*las máquinas del mantenimiento/);
+  it('un plan sin responsable o sin fecha impide guardar el informe; una actividad de mantenimiento exige sus máquinas', async () => {
+    const x = await informeListo([{ problema: 'Sin responsable', accionRequerida: 'x' }, { problema: 'Sin fecha', responsableId: ids.lavador, fechaCompromiso: null }]);
+    await env.prisma.informeActividad.create({ data: { informeId: x.id, nombre: 'Mantenimiento', categoria: 'MANTENIMIENTO' } });
+    await expect(informes.guardar(x.id, actores.supervisor)).rejects.toThrow(/las máquinas del mantenimiento de la actividad 1.*a quién se le asigna.*la fecha límite/);
     expect(await env.prisma.tareaRrhh.count({ where: { informeId: x.id } })).toBe(0);
   });
 
