@@ -624,7 +624,7 @@ export class ReportesService {
       },
       select: {
         id: true, codigoSE: true, ordenTrabajoOT: true, ticket: true, tipoServicio: true, operadorId: true, placa: true, marca: true, modelo: true, color: true, estado: true, precio: true, agenciaId: true,
-        observaciones: true, creadoPorNombre: true, fechaProgramada: true, createdAt: true, horaIngreso: true, fechaInicio: true, fechaFin: true,
+        observaciones: true, notasOperador: true, creadoPorNombre: true, fechaProgramada: true, createdAt: true, horaIngreso: true, fechaInicio: true, fechaFin: true,
       },
       orderBy: [{ fechaProgramada: 'asc' }, { createdAt: 'asc' }],
     });
@@ -663,7 +663,7 @@ export class ReportesService {
           servicio: s.tipoServicio,
           asesor: s.creadoPorNombre ?? '',
           pulidor: s.operadorId ? (pulidorDe.get(s.operadorId) ?? '') : '',
-          observacion: s.observaciones ?? '',
+          observacion: [...new Set([s.observaciones, s.notasOperador].filter(Boolean))].join(' | '),
           realizado: marcaServicioEspecial(s.estado),
           aprobado,
           aprobadoPor: decision?.usuarioNombre ?? '',

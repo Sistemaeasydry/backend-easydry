@@ -209,6 +209,8 @@ export class ServiciosEspecialesService {
       tiempoTotalSeg: tiempoTotalCalculado,
       tiempoTotalFormateado: formatSeconds(tiempoTotalCalculado),
       creadoPorNombre: item.creadoPorNombre || null,
+      // Lo que escribió quien asignó. En órdenes antiguas la nota final del pulidor quedó en el mismo campo: ahí no son instrucciones.
+      instrucciones: item.observaciones && item.observaciones !== item.notasOperador ? item.observaciones : null,
       // La registró el propio pulidor que la atiende: su hora de registro es la de inicio (cuando ya sube la evidencia), no la de
       // creación. Si la creó un coordinador u otro, el registro es la creación y el inicio se ve aparte.
       creadoPorOperador: this._creadaPorOperador(item),
@@ -2272,7 +2274,6 @@ export class ServiciosEspecialesService {
       if (videoFinalRemoto && videoFinalRemoto !== item.videoFinalUrl)
         data.videoFinalUrl = videoFinalRemoto;
       if (dto.observaciones) {
-        data.observaciones = dto.observaciones;
         data.notasOperador = dto.observaciones;
       }
       if (dto.recibidoPor?.trim() && !item.recibidoPor) data.recibidoPor = dto.recibidoPor.trim();
@@ -2358,7 +2359,6 @@ export class ServiciosEspecialesService {
       data.calificacionCalidad = dto.calificacionCalidad;
     }
     if (dto.observaciones) {
-      data.observaciones = dto.observaciones;
       data.notasOperador = dto.observaciones;
     }
     const recibidoPor = dto.recibidoPor?.trim();
