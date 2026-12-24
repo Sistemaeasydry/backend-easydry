@@ -32,7 +32,8 @@ import {
 
 import { resolverAlcance } from '../../common/permisos/alcance.js';
 import { FUNCION, tieneFuncion } from '../../common/permisos/funciones.js';
-import { tienePermiso } from '../../common/permisos/capacidades.js';
+import { tieneAlgunPermiso, tienePermiso } from '../../common/permisos/capacidades.js';
+import { ETAPA_INFORME } from '../maquinaria/fotos-de-informe.js';
 import { personaEnEquipo } from '../rrhh/rrhh.reglas.js';
 /** Resultado de verificar un archivo ya subido a S3. */
 export interface InspectedEvidence {
@@ -1298,6 +1299,24 @@ export class StorageService implements OnModuleInit {
     });
     const admin = tieneFuncion(user, FUNCION.ADMINISTRADOR);
     return adjuntos.some(({ tarea }) => admin || tarea.asignadoAId.toLowerCase() === yo || tarea.asignadoPorId.toLowerCase() === yo);
+  }
+
+  /**
+   * Las fotos de un informe registradas en un mantenimiento las ve también quien ve los mantenimientos de esa máquina,
+   * aunque no tenga permiso sobre los informes.
+   */
+  public async esFotoDeMantenimientoVisible(user: any, key: string): Promise<boolean> {
+    if (!this.prisma || !tieneAlgunPermiso(user, ['maquinaria.trazabilidad', 'mantenimientos.ver'])) return false;
+    const limpia = String(key || '').replace(/^(?:thumbs|view)\//i, '');
+    if (!limpia) return false;
+    const evidencias = await this.prisma.evidenciaMantenimiento.findMany({
+      where: { etapa: ETAPA_INFORME, activa: true, url: { endsWith: limpia } },
+      select: { mantenimiento: { select: { maquinariaId: true } } },
+    });
+    for (const e of evidencias) {
+      if (await this.maquinaSegmentoEnAlcance(user, e.mantenimiento.maquinariaId)) return true;
+    }
+    return false;
   }
 
   private safeSegment(value: string | undefined, fallback: string): string {

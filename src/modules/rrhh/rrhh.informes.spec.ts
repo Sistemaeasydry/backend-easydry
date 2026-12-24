@@ -133,11 +133,39 @@ Sin descripción`);
     expect(directa.asignadoA.id).toBe(admin.id);
   });
 
-  it('un plan sin responsable o sin fecha impide guardar el informe; una actividad de mantenimiento exige sus máquinas', async () => {
+  it('un plan sin responsable o sin fecha impide guardar el informe; una actividad de mantenimiento exige su máquina', async () => {
     const x = await informeListo([{ problema: 'Sin responsable', accionRequerida: 'x' }, { problema: 'Sin fecha', responsableId: ids.lavador, fechaCompromiso: null }]);
     await env.prisma.informeActividad.create({ data: { informeId: x.id, nombre: 'Mantenimiento', categoria: 'MANTENIMIENTO' } });
-    await expect(informes.guardar(x.id, actores.supervisor)).rejects.toThrow(/las máquinas del mantenimiento de la actividad 1.*a quién se le asigna.*la fecha límite/);
+    await expect(informes.guardar(x.id, actores.supervisor)).rejects.toThrow(/la máquina \(solo una\) del mantenimiento de la actividad 1.*a quién se le asigna.*la fecha límite/);
     expect(await env.prisma.tareaRrhh.count({ where: { informeId: x.id } })).toBe(0);
+  });
+
+  it('las fotos de una actividad de mantenimiento van al próximo mantenimiento de la máquina; al rechazar se ocultan', async () => {
+    const maquina = await env.prisma.maquinaria.create({ data: { codigo: `ZZ-INF-${Date.now()}`, nombre: 'Hidro', tipo: 'HIDROLAVADORA', agenciaId: agencia.id } });
+    const programar = (fecha: string) => env.prisma.mantenimientoMaquinaria.create({ data: { maquinariaId: maquina.id, estado: 'PENDIENTE', fechaProgramada: new Date(fecha) } });
+    const lejano = await programar('2027-03-01');
+    const proximo = await programar('2027-01-15');
+    const foto = 'agencias/inf-a/auditorias/informes/borrador/aceite.jpg';
+    const x = await informeListo([]);
+    await env.prisma.informeActividad.create({ data: { informeId: x.id, nombre: 'Cambio de aceite', categoria: 'MANTENIMIENTO', maquinariaIds: [maquina.id], fotos: [foto] } });
+    const evidencias = () => env.prisma.evidenciaMantenimiento.findMany({ where: { mantenimiento: { maquinariaId: maquina.id }, activa: true } });
+    try {
+      await informes.guardar(x.id, actores.supervisor);
+      expect(await evidencias()).toMatchObject([{ mantenimientoId: proximo.id, url: foto, etapa: 'INFORME', metadata: { informeId: x.id, informeNumero: x.numero } }]);
+      expect((await evidencias()).some((e) => e.mantenimientoId === lejano.id)).toBe(false);
+
+      const admin = await env.usuario('adm-rechaza', 'ADMIN');
+      await informes.rechazar({ informeId: x.id, motivo: 'Corregir' } as never, await env.actor(admin.id));
+      expect(await evidencias()).toEqual([]);
+
+      for (const [tipo, nombre] of [['RESPONSABLE', 'Ana Ruiz'], ['JEFE_TALLER', 'Mario López'], ['LIDER_BAHIA', 'Luis Paz']]) {
+        await informes.firmar({ informeId: x.id, tipo, nombre, imagen: PNG } as never, actores.supervisor);
+      }
+      await informes.guardar(x.id, actores.supervisor);
+      expect(await evidencias()).toHaveLength(1);
+    } finally {
+      await env.prisma.maquinaria.delete({ where: { id: maquina.id } });
+    }
   });
 
   it('al completar la tarea el plan queda completado; si la devuelven, vuelve a estar en proceso', async () => {

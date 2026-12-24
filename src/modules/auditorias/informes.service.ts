@@ -50,6 +50,7 @@ import {
   type EstadoInforme,
 } from './informes.reglas.js';
 import { apellidosNombres } from '../../common/utils/nombre-persona.js';
+import { ocultarFotosDeInforme, registrarFotosDeInformes } from '../maquinaria/fotos-de-informe.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -822,7 +823,7 @@ export class InformesInspeccionService {
     informe.novedades.forEach((x: any, i: number) => { if (!texto(x.titulo)) faltan.push(`el título de la novedad ${i + 1}`); });
     (informe.actividades ?? []).forEach((x: any, i: number) => {
       if (!texto(x.nombre)) faltan.push(`el nombre de la actividad ${i + 1}`);
-      if (x.categoria === 'MANTENIMIENTO' && !(x.maquinariaIds ?? []).length) faltan.push(`las máquinas del mantenimiento de la actividad ${i + 1}`);
+      if (x.categoria === 'MANTENIMIENTO' && (x.maquinariaIds ?? []).length !== 1) faltan.push(`la máquina (solo una) del mantenimiento de la actividad ${i + 1}`);
     });
     // Todo plan de acción genera una tarea: sin responsable y fecha no hay a quién exigirle ni cuándo.
     (informe.planes ?? []).forEach((p: any, i: number) => {
@@ -851,6 +852,11 @@ export class InformesInspeccionService {
       for (const p of conResponsable) {
         const t = await this.tareas?.crearDesdePlan({ informeId: informe.id, planId: p.id, titulo: p.problema, descripcion: p.accionRequerida, asignadoAId: p.responsableId as string, agencia: informe.agencia.nombre, adjuntos: fotosDePlan.get(p.id), fechaLimite: p.fechaCompromiso ? finDelDiaEcuador(p.fechaCompromiso) : undefined, maquinas: ((p.maquinariaIds ?? []) as string[]).map((id) => etiquetaMaquina.get(id)).filter((x): x is string => !!x) }, user, tx);
         if (t?.id) creadas.push(t.id);
+      }
+      // Las fotos de cada actividad de mantenimiento quedan también en el próximo mantenimiento de su máquina.
+      const conFotos = (informe.actividades ?? []).filter((a: any) => a.categoria === 'MANTENIMIENTO' && a.fotos?.length);
+      for (const maquinaId of new Set(conFotos.flatMap((a: any) => a.maquinariaIds as string[]))) {
+        await registrarFotosDeInformes(tx, maquinaId);
       }
     });
     // Los avisos van después de guardar: un fallo al avisar no deshace el informe.
@@ -921,6 +927,7 @@ export class InformesInspeccionService {
         });
         canceladas.push(t);
       }
+      await ocultarFotosDeInforme(tx, informe.id);
     });
     try {
       await this.notifications?.notificarUsuarios(

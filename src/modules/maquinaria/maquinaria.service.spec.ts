@@ -36,6 +36,7 @@ function build(prismaOver: Record<string, unknown> = {}) {
   const tx = {
     maquinariaEvento: { create: vi.fn().mockResolvedValue({}) },
     mantenimientoMaquinaria: {
+      findFirst: vi.fn().mockResolvedValue(null),
       update: vi.fn().mockImplementation(async ({ data }) => ({ id: 'mt1', ...data })),
       count: vi.fn().mockResolvedValue(0),
       create: vi.fn().mockResolvedValue({}),

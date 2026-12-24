@@ -85,6 +85,7 @@ import {
   reglaLimpieza as reglaLimpiezaUtil,
 } from '../../common/utils/limpieza-maquinaria.js';
 import { apellidosNombres } from '../../common/utils/nombre-persona.js';
+import { registrarFotosDeInformes } from './fotos-de-informe.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -1573,6 +1574,8 @@ export class MaquinariaService {
         tecnicoId,
         coordinadorId,
       });
+      // Fotos de informes que esperaban un mantenimiento de esta máquina.
+      await registrarFotosDeInformes(tx, maquina.id);
       return m;
     });
 
@@ -1718,6 +1721,8 @@ export class MaquinariaService {
           });
         }
       }
+
+      await registrarFotosDeInformes(tx, existing.maquinariaId);
 
       await this.registrarEvento(tx, maquina, 'MANTENIMIENTO_EJECUTADO', actor.id, existing.id, {
         programadoPara: programada,

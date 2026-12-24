@@ -207,7 +207,7 @@ export class StorageController {
     } else if (CLAVE_AUDITORIA.test(key)) {
       // Evidencias de informes de inspección y de auditorías 5S: quien las ve, dentro del alcance de la agencia dueña. Además,
       // quien ve una tarea nacida de un informe abre las fotos que van adjuntas a ella.
-      if (!(await this.storageService.esAdjuntoDeTareaVisible(user, key))) {
+      if (!(await this.storageService.esAdjuntoDeTareaVisible(user, key)) && !(await this.storageService.esFotoDeMantenimientoVisible(user, key))) {
         if (!tieneAlgunPermiso(user, ['informes.ver', 'inspecciones.ver'])) {
           throw new ForbiddenException('No tienes permiso para ver la evidencia de auditorías.');
         }

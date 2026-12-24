@@ -80,7 +80,7 @@ export class ActividadDto {
   @ApiPropertyOptional({ enum: ['GENERAL', 'MANTENIMIENTO'] })
   @IsOptional() @IsIn(['GENERAL', 'MANTENIMIENTO']) categoria?: string;
   @ApiPropertyOptional({ type: [String], maxItems: 30, description: 'Máquinas a las que se hizo mantenimiento' })
-  @IsOptional() @IsArray() @ArrayMaxSize(30) @IsUUID(undefined, { each: true }) maquinariaIds?: string[];
+  @IsOptional() @IsArray() @ArrayMaxSize(1, { message: 'Elige solo una máquina por actividad.' }) @IsUUID(undefined, { each: true }) maquinariaIds?: string[];
 }
 
 export class PlanAccionDto {
